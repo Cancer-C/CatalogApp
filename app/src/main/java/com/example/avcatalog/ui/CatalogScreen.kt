@@ -25,6 +25,10 @@ private val codeTagOptions = listOf("全部", "素颜", "美颜", "巨乳", "无
 fun CatalogScreen(
     actresses: List<ActressEntity>,
     codes: List<VideoCodeEntity>,
+    statsUrl: String,
+    lastSyncedAt: String,
+    statusMessage: String,
+    onSyncOnline: (String) -> Unit,
     onOpenFetch: () -> Unit,
     onImportJson: () -> Unit,
     onExportJson: () -> Unit
@@ -33,6 +37,7 @@ fun CatalogScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedActressTag by rememberSaveable { mutableStateOf("全部") }
     var selectedCodeTag by rememberSaveable { mutableStateOf("全部") }
+    var draftUrl by rememberSaveable(statsUrl) { mutableStateOf(statsUrl) }
 
     Scaffold(
         topBar = {
@@ -177,6 +182,35 @@ fun CatalogScreen(
                         .entries.sortedByDescending { it.value }
 
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("联网统计同步", style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = draftUrl,
+                                        onValueChange = { draftUrl = it },
+                                        label = { Text("联网统计 JSON 地址 (如 GitHub Pages stats.json)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { onSyncOnline(draftUrl) }) {
+                                            Text("联网同步统计")
+                                        }
+                                    }
+                                    if (lastSyncedAt.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("上次同步: $lastSyncedAt", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (statusMessage.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(statusMessage, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
                         item {
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp)) {

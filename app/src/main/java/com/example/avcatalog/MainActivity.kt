@@ -17,6 +17,7 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.BackupPayload
 import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.OnlineStatsClient
 import com.example.avcatalog.ui.CatalogScreen
 import com.example.avcatalog.ui.FetchStarDialog
 import com.google.gson.Gson
@@ -38,6 +39,11 @@ class MainActivity : ComponentActivity() {
                 val actresses by dao.observeActresses().collectAsState(initial = emptyList())
                 val codes by dao.observeCodes().collectAsState(initial = emptyList())
                 var showFetchDialog by rememberSaveable { mutableStateOf(false) }
+                var statsUrl by rememberSaveable {
+                    mutableStateOf("https://cancer-c.github.io/CatalogApp/stats.json")
+                }
+                var lastSyncedAt by rememberSaveable { mutableStateOf("") }
+                var statusMessage by rememberSaveable { mutableStateOf("") }
 
                 val importLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -88,6 +94,31 @@ class MainActivity : ComponentActivity() {
                 CatalogScreen(
                     actresses = actresses,
                     codes = codes,
+                    statsUrl = statsUrl,
+                    lastSyncedAt = lastSyncedAt,
+                    statusMessage = statusMessage,
+                    onSyncOnline = { targetUrl ->
+                        scope.launch {
+                            statusMessage = "正在联网拉取..."
+                            runCatching {
+                                val payload = OnlineStatsClient.fetchStats(targetUrl)
+                                withContext(Dispatchers.IO) {
+                                    if (payload.actresses.isNotEmpty()) dao.insertActresses(payload.actresses)
+                                    if (payload.codes.isNotEmpty()) dao.insertCodes(payload.codes)
+                                }
+                                payload
+                            }.onSuccess { payload ->
+                                statsUrl = targetUrl
+                                lastSyncedAt = payload.updatedAt.ifBlank { "刚刚" }
+                                val actressCount = if (payload.actressTotal > 0) payload.actressTotal else payload.actresses.size
+                                val amateurCount = if (payload.amateurTotal > 0) payload.amateurTotal else payload.actresses.count { it.isAmateur }
+                                val codeCount = if (payload.codeTotal > 0) payload.codeTotal else payload.codes.size
+                                statusMessage = "同步完成：女优 $actressCount / 素人 $amateurCount / 番号 $codeCount"
+                            }.onFailure { err ->
+                                statusMessage = "同步失败: ${err.message}"
+                            }
+                        }
+                    },
                     onOpenFetch = { showFetchDialog = true },
                     onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                     onExportJson = { exportLauncher.launch("av_catalog_backup.json") }
