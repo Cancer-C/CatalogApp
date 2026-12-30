@@ -39,9 +39,9 @@ private val SheetSub = Color(0xFF8C939D)
 
 private enum class SearchMode(val label: String, val template: String) {
     LOCAL("本地库", ""),
-    ACTRESS("女优", "https://www.javbus.com/search/{query}"),
-    CODE("番号", "https://javdb.com/search?q={query}&f=all"),
-    KEYWORD("关键词", "https://javdb.com/search?q={query}&f=all")
+    ACTRESS("女优", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/searchstar/{query}"),
+    CODE("番号", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/search/{query}"),
+    KEYWORD("关键词", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/search/{query}")
 }
 
 private data class LocalHit(

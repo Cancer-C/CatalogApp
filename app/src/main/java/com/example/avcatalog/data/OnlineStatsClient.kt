@@ -23,12 +23,15 @@ data class SearchTemplateConfig(
     val avatarKey: String = "avatar"
 ) {
     companion object {
-        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}"
+        const val CUSTOM_DOMAIN_ORIGIN = "https://av.xuchen520.vip"
+        const val WORKER_FALLBACK_ORIGIN = "https://plain-shadow-1cd0.bican1314.workers.dev"
+
+        const val DEFAULT_SEARCH_TEMPLATE = "$CUSTOM_DOMAIN_ORIGIN/search/{query}"
         val DEFAULT_MIRRORS = listOf(
-            "https://www.javbus.com/search/{query}",
-            "https://www.javbus.com/searchstar/{query}",
-            "https://javdb.com/search?q={query}&f=all",
-            "https://www.javbus.com/uncensored/search/{query}"
+            "$CUSTOM_DOMAIN_ORIGIN/search/{query}",
+            "$CUSTOM_DOMAIN_ORIGIN/searchstar/{query}",
+            "$CUSTOM_DOMAIN_ORIGIN/uncensored/search/{query}",
+            "$WORKER_FALLBACK_ORIGIN/search/{query}"
         )
     }
 }
@@ -177,14 +180,14 @@ class OnlineSearchClient(private val context: Context) {
         '条' to '條', '长' to '長', '濑' to '瀨', '咏' to '詠', '绮' to '綺',
         '罗' to '羅', '凉' to '涼', '岛' to '島', '斋' to '齋', '宫' to '宮',
         '绪' to '緒', '穗' to '穗', '玲' to '玲', '雏' to '雛', '凪' to '凪',
-        '滨' to '濱', '边' to '邊', '铃' to '鈴', '园' to '園', '咲' to '咲',
-        '铃' to '鈴', '广' to '廣', '冈' to '岡', '川' to '川', '筱' to '篠',
-        '篠' to '篠', '冢' to '塚', '户' to '戶', '樱' to '櫻', '桃' to '桃',
-        '诗' to '詩', '织' to '織', '弥' to '彌', '铃' to '鈴', '鹤' to '鶴',
-        '鸟' to '鳥', '马' to '馬', '龙' to '龍', '凤' to '鳳', '飞' to '飛',
-        '云' to '雲', '风' to '風', '雪' to '雪', '晴' to '晴', '蓝' to '藍',
-        '红' to '紅', '绿' to '綠', '黑' to '黑', '白' to '白', '浅' to '淺',
-        '深' to '深', '高' to '高', '远' to '遠', '近' to '近', '新' to '新'
+        '滨' to '濱', '边' to '邊', '园' to '園', '咲' to '咲', '广' to '廣',
+        '冈' to '岡', '川' to '川', '筱' to '篠', '篠' to '篠', '冢' to '塚',
+        '户' to '戶', '桃' to '桃', '诗' to '詩', '织' to '織', '弥' to '彌',
+        '鹤' to '鶴', '鸟' to '鳥', '马' to '馬', '龙' to '龍', '凤' to '鳳',
+        '飞' to '飛', '云' to '雲', '风' to '風', '雪' to '雪', '晴' to '晴',
+        '蓝' to '藍', '红' to '紅', '绿' to '綠', '黑' to '黑', '白' to '白',
+        '浅' to '淺', '深' to '深', '高' to '高', '远' to '遠', '近' to '近',
+        '新' to '新'
     )
 
     private fun toTraditionalVariants(query: String): List<String> {
@@ -198,6 +201,9 @@ class OnlineSearchClient(private val context: Context) {
         return tpl.trim()
             .replace("&type=&parent=ce", "")
             .replace("&type=&parent=uc", "")
+            .replace("https://www.javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+            .replace("http://www.javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+            .replace("https://javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
     }
 
     fun loadTemplate(): SearchTemplateConfig {
@@ -297,6 +303,7 @@ class OnlineSearchClient(private val context: Context) {
                             val targetUrl = tpl.replace("{query}", encoded)
                             tpl to runCatching {
                                 val html = JavBusFetcher.fetchHtml(targetUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                                checkRateLimited(html)
                                 val directMovies = JavBusFetcher.parseMoviesFromHtml(html, targetUrl, trimmed)
                                 if (directMovies.isNotEmpty()) {
                                     directMovies
@@ -304,6 +311,7 @@ class OnlineSearchClient(private val context: Context) {
                                     val starUrl = JavBusFetcher.extractFirstStarUrl(html, targetUrl)
                                     if (starUrl.isNotBlank()) {
                                         val starHtml = JavBusFetcher.fetchHtml(starUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                                        checkRateLimited(starHtml)
                                         JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, trimmed)
                                     } else {
                                         emptyList()
@@ -403,6 +411,14 @@ class OnlineSearchClient(private val context: Context) {
         }
     }
 
+    private fun checkRateLimited(body: String) {
+        if (body.contains("error code: 1015", ignoreCase = true) ||
+            body.contains("Rate limited (1015)", ignoreCase = true)
+        ) {
+            error("上游限流 (1015)，请稍后再试或确认 VPN 节点")
+        }
+    }
+
     private fun extractCookieFromHeaders(headersJson: String): String {
         if (headersJson.isBlank()) return ""
         return runCatching {
@@ -438,7 +454,9 @@ class OnlineSearchClient(private val context: Context) {
             ?.use { it.readText() }
             .orEmpty()
         conn.disconnect()
+        if (code == 429) error("上游限流 (429)，请稍后再试或确认 VPN 节点")
         require(code in 200..299) { "HTTP $code" }
+        checkRateLimited(body)
 
         val trimmed = body.trim()
         return if (contentType.contains("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {

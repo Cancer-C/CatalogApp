@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 data class FetchResult(
     val actressName: String,
@@ -14,12 +15,48 @@ data class FetchResult(
 
 object JavBusFetcher {
     private val codeRegex = Regex("""\b[A-Z]{2,6}-?\d{2,5}\b""", RegexOption.IGNORE_CASE)
+    private val proxyHosts = setOf(
+        "av.xuchen520.vip",
+        "plain-shadow-1cd0.bican1314.workers.dev"
+    )
+
+    private fun originOf(rawUrl: String): String {
+        return runCatching {
+            val u = URL(rawUrl.trim())
+            val portPart = if (u.port in 1..65535) ":${u.port}" else ""
+            "${u.protocol}://${u.host}$portPart"
+        }.getOrDefault(SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+    }
+
+    private fun checkRateLimitBody(body: String) {
+        if (body.contains("error code: 1015", ignoreCase = true) ||
+            body.contains("Rate limited (1015)", ignoreCase = true)
+        ) {
+            error("上游限流 (1015)，请稍后再试或切换 VPN 节点")
+        }
+    }
+
+    private fun proxifyCoverUrl(coverUrl: String, baseUrl: String): String {
+        if (coverUrl.isBlank()) return ""
+        val parsed = runCatching { URL(coverUrl) }.getOrNull() ?: return coverUrl
+        if (parsed.path == "/img" && proxyHosts.contains(parsed.host.lowercase())) {
+            return coverUrl
+        }
+        val baseParsed = runCatching { URL(baseUrl) }.getOrNull()
+        val proxyOrigin = if (baseParsed != null && proxyHosts.contains(baseParsed.host.lowercase())) {
+            originOf(baseUrl)
+        } else {
+            SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
+        }
+        return "$proxyOrigin/img?u=${URLEncoder.encode(coverUrl, "UTF-8")}"
+    }
 
     fun fetchHtml(url: String, cookie: String = "", connectMs: Int = 8_000, readMs: Int = 12_000): String {
         val targetUrl = url.trim()
         require(targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
             "请输入有效的 http/https 链接"
         }
+        val referer = originOf(targetUrl) + "/"
         val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectMs
@@ -31,6 +68,10 @@ object JavBusFetcher {
             )
             setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7")
+            setRequestProperty("Referer", referer)
+            setRequestProperty("Sec-Fetch-Dest", "document")
+            setRequestProperty("Sec-Fetch-Mode", "navigate")
+            setRequestProperty("Sec-Fetch-Site", "same-origin")
             if (cookie.isNotBlank()) {
                 setRequestProperty("Cookie", cookie.trim())
             }
@@ -41,11 +82,14 @@ object JavBusFetcher {
             ?.use { it.readText() }
             .orEmpty()
         conn.disconnect()
+        if (code == 429) error("上游限流 (429)，请稍后再试或切换 VPN 节点")
         require(code in 200..299) { "HTTP $code" }
+        checkRateLimitBody(html)
         return html
     }
 
     fun parseMoviesFromHtml(html: String, baseUrl: String, fallbackActress: String): List<VideoCodeEntity> {
+        checkRateLimitBody(html)
         val doc = Jsoup.parse(html, baseUrl)
         val resolvedActress = fallbackActress.trim().ifBlank {
             doc.selectFirst("h3, h1, .star-name, .avatar-box .photo-info span")
@@ -62,11 +106,12 @@ object JavBusFetcher {
             val linkEl = if (el.tagName().equals("a", ignoreCase = true)) el else el.selectFirst("a[href]")
             val detailUrl = linkEl?.absUrl("href").orEmpty().trim()
             val img = el.selectFirst("img")
-            val coverUrl = listOf(
+            val rawCoverUrl = listOf(
                 img?.absUrl("data-src").orEmpty(),
                 img?.absUrl("data-original").orEmpty(),
                 img?.absUrl("src").orEmpty()
             ).firstOrNull { it.startsWith("http") && !it.endsWith(".svg") }.orEmpty().trim()
+            val coverUrl = proxifyCoverUrl(rawCoverUrl, baseUrl)
 
             val rawText = listOfNotNull(
                 el.selectFirst("date")?.text(),
