@@ -133,6 +133,8 @@ class MainActivity : ComponentActivity() {
                     statsUrl = statsUrl,
                     lastSyncedAt = lastSyncedAt,
                     statusMessage = statusMessage,
+                    rankingsByKey = rankingsByKey,
+                    rankingsUpdatedAt = rankingsUpdatedAt,
                     onSyncOnline = { targetUrl ->
                         scope.launch {
                             statusMessage = "正在联网拉取..."
