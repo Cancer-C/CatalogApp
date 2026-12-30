@@ -23,14 +23,45 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      - name: Ensure Gradle Wrapper
+        run: |
+          if [ ! -f "./gradlew" ]; then
+            if [ -f "CatalogApp/gradlew" ]; then
+              cd CatalogApp
+            fi
+          fi
+          if [ ! -f "./gradlew" ]; then
+            gradle wrapper --gradle-version 8.7 --distribution-type bin || true
+          fi
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
+
       - name: Build Debug APK
         run: |
-          ./gradlew assembleDebug \
-            -PVERSION_CODE=${{ github.run_number }} \
-            -PVERSION_NAME="1.0.${{ github.run_number }}"
+          WORKDIR="."
+          if [ ! -f "./gradlew" ] && [ -f "CatalogApp/gradlew" ]; then
+            WORKDIR="CatalogApp"
+          fi
+
+          if [ -f "$WORKDIR/gradlew" ]; then
+            chmod +x "$WORKDIR/gradlew"
+            (
+              cd "$WORKDIR"
+              ./gradlew assembleDebug \
+                -PVERSION_CODE=${{ github.run_number }} \
+                -PVERSION_NAME="1.0.${{ github.run_number }}"
+            )
+          else
+            gradle assembleDebug \
+              -PVERSION_CODE=${{ github.run_number }} \
+              -PVERSION_NAME="1.0.${{ github.run_number }}"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-run-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            CatalogApp/app/build/outputs/apk/debug/*.apk
