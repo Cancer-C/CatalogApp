@@ -1,6 +1,7 @@
 package com.example.avcatalog.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,16 +13,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.avcatalog.data.ActressCandidate
+import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.SearchTemplateConfig
+import com.example.avcatalog.data.VideoCodeEntity
 import kotlinx.coroutines.launch
+
+private enum class SearchMode(val label: String, val template: String) {
+    LOCAL("本地库", ""),
+    ACTRESS("女优", "https://www.javbus.com/search/{query}"),
+    CODE("番号", "https://javdb.com/search?q={query}&f=all"),
+    KEYWORD("关键词", "https://javdb.com/search?q={query}&f=all")
+}
+
+private data class LocalHit(
+    val title: String,
+    val subtitle: String,
+    val actressName: String,
+    val targetUrl: String
+)
 
 @Composable
 fun FetchStarDialog(
     onDismiss: () -> Unit,
+    localActresses: List<ActressEntity> = emptyList(),
+    localCodes: List<VideoCodeEntity> = emptyList(),
     onFetch: (url: String, actress: String, cookie: String, onDone: (String, String) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -29,14 +49,26 @@ fun FetchStarDialog(
     val searchClient = remember(context) { OnlineSearchClient(context) }
     val initialTemplate = remember(searchClient) { searchClient.loadTemplate() }
 
-    var url by rememberSaveable { mutableStateOf("") }
+    var searchModeName by rememberSaveable { mutableStateOf(SearchMode.LOCAL.name) }
+    val searchMode = remember(searchModeName) {
+        runCatching { SearchMode.valueOf(searchModeName) }.getOrDefault(SearchMode.LOCAL)
+    }
+
+    var onlyAmateur by rememberSaveable { mutableStateOf(false) }
+    var tagFilter by rememberSaveable { mutableStateOf("") }
+
     var actress by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
     var cookie by rememberSaveable { mutableStateOf("") }
     var pipeQuery by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
     var loading by rememberSaveable { mutableStateOf(false) }
 
-    var endpointTemplate by rememberSaveable { mutableStateOf(initialTemplate.endpointTemplate) }
+    var endpointTemplate by rememberSaveable {
+        mutableStateOf(
+            initialTemplate.endpointTemplate.ifBlank { SearchMode.ACTRESS.template }
+        )
+    }
     var headersJson by rememberSaveable { mutableStateOf(initialTemplate.headersJson) }
     var showTemplateConfig by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -45,17 +77,131 @@ fun FetchStarDialog(
 
     val clipboard = LocalClipboardManager.current
 
+    val localHits by remember(actress, onlyAmateur, tagFilter, localActresses, localCodes) {
+        derivedStateOf {
+            val q = actress.trim().lowercase()
+            val tagQ = tagFilter.trim().lowercase()
+
+            val matchedActresses = localActresses
+                .asSequence()
+                .filter { entity ->
+                    if (onlyAmateur && !entity.isAmateur) return@filter false
+                    if (tagQ.isNotEmpty() && !entity.tags.lowercase().contains(tagQ)) return@filter false
+                    if (q.isEmpty()) return@filter true
+                    entity.name.lowercase().contains(q) ||
+                        entity.tags.lowercase().contains(q) ||
+                        entity.notes.lowercase().contains(q)
+                }
+                .map { entity ->
+                    val kind = if (entity.isAmateur) "素人" else "女优"
+                    val extra = listOfNotNull(
+                        kind,
+                        entity.tags.takeIf { it.isNotBlank() }?.let { "标签:$it" },
+                        entity.sourceSite.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    LocalHit(
+                        title = entity.name,
+                        subtitle = extra,
+                        actressName = entity.name,
+                        targetUrl = entity.sourceSite
+                    )
+                }
+
+            val matchedCodes = localCodes
+                .asSequence()
+                .filter { entity ->
+                    if (onlyAmateur) return@filter false
+                    if (tagQ.isNotEmpty() && !entity.category.lowercase().contains(tagQ)) return@filter false
+                    if (q.isEmpty()) return@filter true
+                    entity.code.lowercase().contains(q) ||
+                        entity.actressName.lowercase().contains(q) ||
+                        entity.title.lowercase().contains(q) ||
+                        entity.category.lowercase().contains(q)
+                }
+                .map { entity ->
+                    val extra = listOfNotNull(
+                        entity.actressName.takeIf { it.isNotBlank() },
+                        entity.category.takeIf { it.isNotBlank() },
+                        entity.title.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    LocalHit(
+                        title = entity.code,
+                        subtitle = extra.ifBlank { entity.sourceSite },
+                        actressName = entity.actressName.ifBlank { entity.code },
+                        targetUrl = entity.sourceSite
+                    )
+                }
+
+            (matchedActresses + matchedCodes).take(40).toList()
+        }
+    }
+
+    fun triggerOnlineSearch() {
+        val query = actress.trim()
+        if (query.isEmpty() || loading || searching) return
+        val fallbackTemplate = if (searchMode == SearchMode.LOCAL) {
+            SearchMode.ACTRESS.template
+        } else {
+            searchMode.template
+        }
+        val finalTemplate = endpointTemplate.trim().ifBlank { fallbackTemplate }
+        val cfg = SearchTemplateConfig(
+            endpointTemplate = finalTemplate,
+            headersJson = headersJson.trim(),
+            titleKey = initialTemplate.titleKey,
+            urlKey = initialTemplate.urlKey,
+            avatarKey = initialTemplate.avatarKey
+        )
+        endpointTemplate = finalTemplate
+        searchClient.saveTemplate(cfg)
+        searching = true
+        searchError = ""
+        candidates = emptyList()
+        scope.launch {
+            searchClient.searchActress(query, cfg)
+                .onSuccess { list ->
+                    candidates = list
+                    if (list.isEmpty()) {
+                        searchError = "未查到匹配结果，可切到本地库或换镜像源"
+                    }
+                }
+                .onFailure { err ->
+                    searchError = err.message ?: "搜索失败"
+                }
+            searching = false
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("按女优主页抓取番号") },
+        title = { Text("聚合检索与入库") },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SearchMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = mode == searchMode,
+                            onClick = {
+                                searchModeName = mode.name
+                                searchError = ""
+                                if (mode != SearchMode.LOCAL) {
+                                    endpointTemplate = mode.template
+                                }
+                            },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -65,116 +211,181 @@ fun FetchStarDialog(
                         value = actress,
                         onValueChange = { actress = it },
                         modifier = Modifier.weight(1f),
-                        label = { Text("女优名称") },
+                        label = {
+                            Text(
+                                when (searchMode) {
+                                    SearchMode.LOCAL -> "本地秒搜 (女优/番号/前缀)"
+                                    SearchMode.ACTRESS -> "女优名称"
+                                    SearchMode.CODE -> "番号 (如 SSNI-888)"
+                                    SearchMode.KEYWORD -> "片名 / 关键词"
+                                }
+                            )
+                        },
                         singleLine = true
                     )
-                    Button(
-                        enabled = !loading && !searching && actress.isNotBlank(),
-                        onClick = {
-                            val finalTemplate = endpointTemplate.trim()
-                                .ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
-                            val cfg = SearchTemplateConfig(
-                                endpointTemplate = finalTemplate,
-                                headersJson = headersJson.trim(),
-                                titleKey = initialTemplate.titleKey,
-                                urlKey = initialTemplate.urlKey,
-                                avatarKey = initialTemplate.avatarKey
-                            )
-                            endpointTemplate = finalTemplate
-                            searchClient.saveTemplate(cfg)
-                            searching = true
-                            searchError = ""
-                            candidates = emptyList()
-                            scope.launch {
-                                searchClient.searchActress(actress, cfg)
-                                    .onSuccess { list ->
-                                        candidates = list
-                                        if (list.isEmpty()) {
-                                            searchError = "未查到候选主页"
-                                        }
-                                    }
-                                    .onFailure { err ->
-                                        searchError = err.message ?: "搜索失败"
-                                    }
-                                searching = false
-                            }
+                    if (searchMode != SearchMode.LOCAL) {
+                        Button(
+                            enabled = !loading && !searching && actress.isNotBlank(),
+                            onClick = { triggerOnlineSearch() }
+                        ) {
+                            Text(if (searching) "查询中" else "检索")
                         }
-                    ) {
-                        Text(if (searching) "查询中" else "查候选")
                     }
                 }
 
-                TextButton(
-                    onClick = { showTemplateConfig = !showTemplateConfig },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                ) {
-                    Text(if (showTemplateConfig) "收起搜索源设置" else "更换搜索源（可选）")
-                }
-
-                if (showTemplateConfig) {
-                    OutlinedTextField(
-                        value = endpointTemplate,
-                        onValueChange = { endpointTemplate = it },
+                if (searchMode == SearchMode.LOCAL) {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("搜索源 URL (含 {query})") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = headersJson,
-                        onValueChange = { headersJson = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("可选请求头 JSON") },
-                        maxLines = 3
-                    )
-                }
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = onlyAmateur,
+                            onClick = { onlyAmateur = !onlyAmateur },
+                            label = { Text("仅素人") }
+                        )
+                        OutlinedTextField(
+                            value = tagFilter,
+                            onValueChange = { tagFilter = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("标签 / 分类过滤") },
+                            singleLine = true
+                        )
+                    }
 
-                if (searchError.isNotBlank()) {
-                    Text(
-                        text = searchError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                if (candidates.isNotEmpty()) {
                     Surface(
-                        tonalElevation = 1.dp,
-                        shape = MaterialTheme.shapes.small,
+                        tonalElevation = 2.dp,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "候选主页（点选回填）",
-                                style = MaterialTheme.typography.labelMedium
+                                text = "本地库匹配（${localHits.size} 条，断网可用）",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            candidates.forEach { item ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            if (item.name.isNotBlank()) actress = item.name
-                                            if (item.profileUrl.isNotBlank()) url = item.profileUrl
-                                            status = "已回填：${item.name}"
+                            if (localHits.isEmpty()) {
+                                Text(
+                                    text = "本地暂无匹配记录（库内女优 ${localActresses.size} / 番号 ${localCodes.size}）",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                localHits.forEach { hit ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                actress = hit.actressName
+                                                if (hit.targetUrl.isNotBlank()) url = hit.targetUrl
+                                                val noDash = hit.title.replace("-", "")
+                                                pipeQuery = if (noDash != hit.title) "${hit.title}|$noDash" else hit.title
+                                                status = "已回填本地记录：${hit.title}"
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = hit.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = hit.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = item.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = item.profileUrl,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    }
                                 }
-                                HorizontalDivider()
+                            }
+                        }
+                    }
+                } else {
+                    TextButton(
+                        onClick = { showTemplateConfig = !showTemplateConfig },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (showTemplateConfig) "收起源设置" else "镜像 / 接口模板设置（可选）")
+                    }
+
+                    if (showTemplateConfig) {
+                        OutlinedTextField(
+                            value = endpointTemplate,
+                            onValueChange = { endpointTemplate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("搜索模板 URL (含 {query})") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = headersJson,
+                            onValueChange = { headersJson = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("可选请求头 JSON") },
+                            maxLines = 3
+                        )
+                    }
+
+                    if (searchError.isNotBlank()) {
+                        Text(
+                            text = searchError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (candidates.isNotEmpty()) {
+                        Surface(
+                            tonalElevation = 2.dp,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "检索结果（${candidates.size} 条，点选回填）",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                candidates.forEach { item ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (item.name.isNotBlank()) actress = item.name
+                                                if (item.profileUrl.isNotBlank()) url = item.profileUrl
+                                                status = "已回填：${item.name}"
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.profileUrl,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -184,7 +395,7 @@ fun FetchStarDialog(
                     value = url,
                     onValueChange = { url = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("女优主页 URL") },
+                    label = { Text("目标主页 / 详情 URL") },
                     singleLine = true
                 )
                 OutlinedTextField(

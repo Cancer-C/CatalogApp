@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CatalogDao {
-    @Query("SELECT * FROM actresses ORDER BY name ASC")
+    @Query("SELECT * FROM actresses ORDER BY id DESC")
     fun observeActresses(): Flow<List<ActressEntity>>
 
     @Query("SELECT * FROM video_codes ORDER BY code ASC")
@@ -27,7 +27,7 @@ interface CatalogDao {
 
 @Database(
     entities = [ActressEntity::class, VideoCodeEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -37,13 +37,17 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
-        fun getInstance(context: Context): AppDatabase =
-            INSTANCE ?: synchronized(this) {
+        fun getInstance(context: Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "av_catalog.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
+        }
     }
 }

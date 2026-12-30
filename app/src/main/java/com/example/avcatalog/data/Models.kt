@@ -10,6 +10,7 @@ data class ActressEntity(
     val isAmateur: Boolean = false,
     val tags: String = "",
     val sourceSite: String = "",
+    val avatarUrl: String = "",
     val notes: String = ""
 )
 
@@ -19,6 +20,8 @@ data class VideoCodeEntity(
     val actressName: String,
     val category: String = "",
     val title: String = "",
+    val coverUrl: String = "",
+    val detailUrl: String = "",
     val sourceSite: String = ""
 )
 

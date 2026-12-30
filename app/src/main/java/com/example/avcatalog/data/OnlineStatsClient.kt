@@ -5,10 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.regex.Pattern
 
 data class SearchTemplateConfig(
     val endpointTemplate: String = DEFAULT_SEARCH_TEMPLATE,
@@ -66,6 +66,7 @@ object OnlineStatsClient {
                     isAmateur = obj.optBoolean("isAmateur", false),
                     tags = obj.optString("tags", ""),
                     sourceSite = obj.optString("sourceSite", url),
+                    avatarUrl = obj.optString("avatarUrl", obj.optString("avatar", "")),
                     notes = obj.optString("notes", "")
                 )
             }
@@ -83,6 +84,8 @@ object OnlineStatsClient {
                     actressName = obj.optString("actressName", ""),
                     category = obj.optString("category", ""),
                     title = obj.optString("title", ""),
+                    coverUrl = obj.optString("coverUrl", obj.optString("cover", "")),
+                    detailUrl = obj.optString("detailUrl", obj.optString("url", "")),
                     sourceSite = obj.optString("sourceSite", url)
                 )
             }
@@ -131,7 +134,7 @@ class OnlineSearchClient(private val context: Context) {
     ): Result<List<ActressCandidate>> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmedQuery = query.trim()
-            require(trimmedQuery.isNotEmpty()) { "请输入女优名字" }
+            require(trimmedQuery.isNotEmpty()) { "请输入检索词" }
 
             val template = config.endpointTemplate.trim().ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
             require(template.contains("{query}")) { "搜索地址必须包含 {query} 占位符" }
@@ -144,7 +147,10 @@ class OnlineSearchClient(private val context: Context) {
                 connectTimeout = 12_000
                 readTimeout = 12_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                )
                 setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
                 applyCustomHeaders(config.headersJson)
             }
@@ -195,9 +201,9 @@ class OnlineSearchClient(private val context: Context) {
         val result = mutableListOf<ActressCandidate>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val name = item.firstNonBlank(config.titleKey, "name", "title", "actress")
-            val url = item.firstNonBlank(config.urlKey, "url", "profileUrl", "link", "href")
-            val avatar = item.firstNonBlank(config.avatarKey, "avatar", "cover", "image")
+            val name = item.firstNonBlank(config.titleKey, "name", "title", "actress", "code")
+            val url = item.firstNonBlank(config.urlKey, "url", "profileUrl", "detailUrl", "link", "href")
+            val avatar = item.firstNonBlank(config.avatarKey, "avatar", "coverUrl", "cover", "image")
             if (name.isBlank() && url.isBlank()) continue
             if (url.isNotBlank() && !seenUrls.add(url)) continue
             result += ActressCandidate(name = name.ifBlank { url }, profileUrl = url, avatarUrl = avatar)
@@ -210,34 +216,26 @@ class OnlineSearchClient(private val context: Context) {
         sourceUrl: String,
         query: String
     ): List<ActressCandidate> {
-        val parsed = URL(sourceUrl)
-        val origin = "${parsed.protocol}://${parsed.host}"
+        val doc = Jsoup.parse(html, sourceUrl)
         val seen = linkedSetOf<String>()
         val list = mutableListOf<ActressCandidate>()
 
-        // 提取常见的女优主页链接（如 /star/xxxx）
-        val starPattern = Pattern.compile(
-            """href=["'](https?://[^"']*/star/[^"'#?]+|/star/[^"'#?]+)["'][^>]*>([^<]*)""",
-            Pattern.CASE_INSENSITIVE
-        )
-        val matcher = starPattern.matcher(html)
-        while (matcher.find()) {
-            val rawHref = matcher.group(1)?.trim().orEmpty()
-            val fullUrl = if (rawHref.startsWith("http")) rawHref else "$origin$rawHref"
-            val label = matcher.group(2)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-            if (seen.add(fullUrl)) {
-                list += ActressCandidate(
-                    name = label.ifBlank { query },
-                    profileUrl = fullUrl
-                )
-            }
-        }
+        val anchors = doc.select("a[href*=/star/], a[href*=/v/], a[href*=/movie/]")
+        for (a in anchors) {
+            val fullUrl = a.absUrl("href").trim()
+            if (fullUrl.isBlank() || fullUrl == sourceUrl || !seen.add(fullUrl)) continue
 
-        // 如果没匹配到单独的 /star/ 链接，但页面本身能打开，就把当前搜索结果页作为候选供回填抓取
-        if (list.isEmpty()) {
+            val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+            val avatar = (img?.absUrl("src").orEmpty().ifBlank { img?.absUrl("data-src").orEmpty() })
+            val label = (img?.attr("alt").orEmpty().ifBlank { a.text() })
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .ifBlank { query }
+
             list += ActressCandidate(
-                name = "$query（搜索结果页）",
-                profileUrl = sourceUrl
+                name = label,
+                profileUrl = fullUrl,
+                avatarUrl = avatar
             )
         }
         return list

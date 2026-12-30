@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
                 if (showFetchDialog) {
                     FetchStarDialog(
                         onDismiss = { showFetchDialog = false },
+                        localActresses = actresses,
+                        localCodes = codes,
                         onFetch = { url, actressName, cookie, onDone ->
                             scope.launch {
                                 runCatching {
