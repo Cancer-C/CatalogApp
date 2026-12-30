@@ -8,14 +8,19 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.regex.Pattern
 
 data class SearchTemplateConfig(
-    val endpointTemplate: String = "",
+    val endpointTemplate: String = DEFAULT_SEARCH_TEMPLATE,
     val headersJson: String = "",
     val titleKey: String = "title",
     val urlKey: String = "url",
     val avatarKey: String = "avatar"
-)
+) {
+    companion object {
+        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}"
+    }
+}
 
 data class ActressCandidate(
     val name: String,
@@ -98,17 +103,21 @@ class OnlineSearchClient(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("search_template_prefs", Context.MODE_PRIVATE)
 
-    fun loadTemplate(): SearchTemplateConfig = SearchTemplateConfig(
-        endpointTemplate = prefs.getString("endpoint_template", "").orEmpty(),
-        headersJson = prefs.getString("headers_json", "").orEmpty(),
-        titleKey = prefs.getString("title_key", "title").orEmpty().ifBlank { "title" },
-        urlKey = prefs.getString("url_key", "url").orEmpty().ifBlank { "url" },
-        avatarKey = prefs.getString("avatar_key", "avatar").orEmpty().ifBlank { "avatar" }
-    )
+    fun loadTemplate(): SearchTemplateConfig {
+        val saved = prefs.getString("endpoint_template", "").orEmpty().trim()
+        return SearchTemplateConfig(
+            endpointTemplate = saved.ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE },
+            headersJson = prefs.getString("headers_json", "").orEmpty(),
+            titleKey = prefs.getString("title_key", "title").orEmpty().ifBlank { "title" },
+            urlKey = prefs.getString("url_key", "url").orEmpty().ifBlank { "url" },
+            avatarKey = prefs.getString("avatar_key", "avatar").orEmpty().ifBlank { "avatar" }
+        )
+    }
 
     fun saveTemplate(config: SearchTemplateConfig) {
+        val normalized = config.endpointTemplate.trim().ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
         prefs.edit()
-            .putString("endpoint_template", config.endpointTemplate.trim())
+            .putString("endpoint_template", normalized)
             .putString("headers_json", config.headersJson.trim())
             .putString("title_key", config.titleKey.trim().ifBlank { "title" })
             .putString("url_key", config.urlKey.trim().ifBlank { "url" })
@@ -123,28 +132,39 @@ class OnlineSearchClient(private val context: Context) {
         runCatching {
             val trimmedQuery = query.trim()
             require(trimmedQuery.isNotEmpty()) { "请输入女优名字" }
-            require(config.endpointTemplate.contains("{query}")) { "搜索模板必须包含 {query} 占位符" }
+
+            val template = config.endpointTemplate.trim().ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
+            require(template.contains("{query}")) { "搜索地址必须包含 {query} 占位符" }
 
             val encoded = URLEncoder.encode(trimmedQuery, "UTF-8")
-            val targetUrl = config.endpointTemplate.replace("{query}", encoded)
+            val targetUrl = template.replace("{query}", encoded)
 
             val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/json")
+                connectTimeout = 12_000
+                readTimeout = 12_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
                 applyCustomHeaders(config.headersJson)
             }
 
             val code = conn.responseCode
+            val contentType = conn.contentType.orEmpty().lowercase()
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()
                 ?.use { it.readText() }
                 .orEmpty()
             conn.disconnect()
 
-            require(code in 200..299) { "搜索接口返回 HTTP $code" }
-            parseCandidates(body, config)
+            require(code in 200..299) { "联网搜索返回 HTTP $code" }
+
+            val trimmedBody = body.trim()
+            if (contentType.contains("json") || trimmedBody.startsWith("{") || trimmedBody.startsWith("[")) {
+                parseJsonCandidates(trimmedBody, config)
+            } else {
+                parseHtmlStarCandidates(body, targetUrl, trimmedQuery)
+            }
         }
     }
 
@@ -158,12 +178,11 @@ class OnlineSearchClient(private val context: Context) {
         }
     }
 
-    private fun parseCandidates(raw: String, config: SearchTemplateConfig): List<ActressCandidate> {
-        val trimmed = raw.trim()
-        val array: JSONArray = if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
+    private fun parseJsonCandidates(raw: String, config: SearchTemplateConfig): List<ActressCandidate> {
+        val array: JSONArray = if (raw.startsWith("[")) {
+            JSONArray(raw)
         } else {
-            val root = JSONObject(trimmed)
+            val root = JSONObject(raw)
             when {
                 root.has("results") && root.opt("results") is JSONArray -> root.getJSONArray("results")
                 root.has("items") && root.opt("items") is JSONArray -> root.getJSONArray("items")
@@ -184,6 +203,44 @@ class OnlineSearchClient(private val context: Context) {
             result += ActressCandidate(name = name.ifBlank { url }, profileUrl = url, avatarUrl = avatar)
         }
         return result
+    }
+
+    private fun parseHtmlStarCandidates(
+        html: String,
+        sourceUrl: String,
+        query: String
+    ): List<ActressCandidate> {
+        val parsed = URL(sourceUrl)
+        val origin = "${parsed.protocol}://${parsed.host}"
+        val seen = linkedSetOf<String>()
+        val list = mutableListOf<ActressCandidate>()
+
+        // 提取常见的女优主页链接（如 /star/xxxx）
+        val starPattern = Pattern.compile(
+            """href=["'](https?://[^"']*/star/[^"'#?]+|/star/[^"'#?]+)["'][^>]*>([^<]*)""",
+            Pattern.CASE_INSENSITIVE
+        )
+        val matcher = starPattern.matcher(html)
+        while (matcher.find()) {
+            val rawHref = matcher.group(1)?.trim().orEmpty()
+            val fullUrl = if (rawHref.startsWith("http")) rawHref else "$origin$rawHref"
+            val label = matcher.group(2)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (seen.add(fullUrl)) {
+                list += ActressCandidate(
+                    name = label.ifBlank { query },
+                    profileUrl = fullUrl
+                )
+            }
+        }
+
+        // 如果没匹配到单独的 /star/ 链接，但页面本身能打开，就把当前搜索结果页作为候选供回填抓取
+        if (list.isEmpty()) {
+            list += ActressCandidate(
+                name = "$query（搜索结果页）",
+                profileUrl = sourceUrl
+            )
+        }
+        return list
     }
 
     private fun JSONObject.firstNonBlank(vararg keys: String): String {

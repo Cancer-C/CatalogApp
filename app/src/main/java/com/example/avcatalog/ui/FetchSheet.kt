@@ -71,13 +71,16 @@ fun FetchStarDialog(
                     Button(
                         enabled = !loading && !searching && actress.isNotBlank(),
                         onClick = {
+                            val finalTemplate = endpointTemplate.trim()
+                                .ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
                             val cfg = SearchTemplateConfig(
-                                endpointTemplate = endpointTemplate.trim(),
+                                endpointTemplate = finalTemplate,
                                 headersJson = headersJson.trim(),
                                 titleKey = initialTemplate.titleKey,
                                 urlKey = initialTemplate.urlKey,
                                 avatarKey = initialTemplate.avatarKey
                             )
+                            endpointTemplate = finalTemplate
                             searchClient.saveTemplate(cfg)
                             searching = true
                             searchError = ""
@@ -105,7 +108,7 @@ fun FetchStarDialog(
                     onClick = { showTemplateConfig = !showTemplateConfig },
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                 ) {
-                    Text(if (showTemplateConfig) "收起 JSON 搜索模板" else "配置 JSON 搜索模板 ({query})")
+                    Text(if (showTemplateConfig) "收起搜索源设置" else "更换搜索源（可选）")
                 }
 
                 if (showTemplateConfig) {
@@ -113,7 +116,7 @@ fun FetchStarDialog(
                         value = endpointTemplate,
                         onValueChange = { endpointTemplate = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("搜索模板 URL (含 {query})") },
+                        label = { Text("搜索源 URL (含 {query})") },
                         singleLine = true
                     )
                     OutlinedTextField(
