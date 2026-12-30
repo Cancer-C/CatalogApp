@@ -1,27 +1,41 @@
 package com.example.avcatalog.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.avcatalog.data.ActressCandidate
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
 import kotlinx.coroutines.launch
+
+private val SheetBg = Color(0xFFFFFFFF)
+private val SheetSurface = Color(0xFFF5F6F8)
+private val SheetBorder = Color(0xFFEAECEF)
+private val SheetBlue = Color(0xFF2F7CF6)
+private val SheetBlueSoft = Color(0xFFEBF2FE)
+private val SheetText = Color(0xFF222222)
+private val SheetSub = Color(0xFF8C939D)
 
 private enum class SearchMode(val label: String, val template: String) {
     LOCAL("本地库", ""),
@@ -34,7 +48,8 @@ private data class LocalHit(
     val title: String,
     val subtitle: String,
     val actressName: String,
-    val targetUrl: String
+    val targetUrl: String,
+    val imageUrl: String
 )
 
 @Composable
@@ -68,6 +83,9 @@ fun FetchStarDialog(
         mutableStateOf(
             initialTemplate.endpointTemplate.ifBlank { SearchMode.ACTRESS.template }
         )
+    }
+    var mirrorTemplatesText by rememberSaveable {
+        mutableStateOf(initialTemplate.mirrorTemplates.joinToString("\n"))
     }
     var headersJson by rememberSaveable { mutableStateOf(initialTemplate.headersJson) }
     var showTemplateConfig by rememberSaveable { mutableStateOf(false) }
@@ -103,7 +121,8 @@ fun FetchStarDialog(
                         title = entity.name,
                         subtitle = extra,
                         actressName = entity.name,
-                        targetUrl = entity.sourceSite
+                        targetUrl = entity.sourceSite,
+                        imageUrl = entity.avatarUrl
                     )
                 }
 
@@ -126,9 +145,10 @@ fun FetchStarDialog(
                     ).joinToString(" · ")
                     LocalHit(
                         title = entity.code,
-                        subtitle = extra.ifBlank { entity.sourceSite },
+                        subtitle = extra.ifBlank { entity.detailUrl.ifBlank { entity.sourceSite } },
                         actressName = entity.actressName.ifBlank { entity.code },
-                        targetUrl = entity.sourceSite
+                        targetUrl = entity.detailUrl.ifBlank { entity.sourceSite },
+                        imageUrl = entity.coverUrl
                     )
                 }
 
@@ -145,8 +165,15 @@ fun FetchStarDialog(
             searchMode.template
         }
         val finalTemplate = endpointTemplate.trim().ifBlank { fallbackTemplate }
+        val mirrors = mirrorTemplatesText
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { SearchTemplateConfig.DEFAULT_MIRRORS }
+
         val cfg = SearchTemplateConfig(
             endpointTemplate = finalTemplate,
+            mirrorTemplates = mirrors,
             headersJson = headersJson.trim(),
             titleKey = initialTemplate.titleKey,
             urlKey = initialTemplate.urlKey,
@@ -154,27 +181,41 @@ fun FetchStarDialog(
         )
         endpointTemplate = finalTemplate
         searchClient.saveTemplate(cfg)
+
         searching = true
         searchError = ""
-        candidates = emptyList()
+        candidates = searchClient.getCachedCandidates(query)
+        if (candidates.isNotEmpty()) {
+            status = "已先显示缓存（${candidates.size} 条），正在竞速刷新..."
+        }
+
         scope.launch {
             searchClient.searchActress(query, cfg)
                 .onSuccess { list ->
                     candidates = list
                     if (list.isEmpty()) {
                         searchError = "未查到匹配结果，可切到本地库或换镜像源"
+                    } else {
+                        status = "检索完成（${list.size} 条）"
                     }
                 }
                 .onFailure { err ->
-                    searchError = err.message ?: "搜索失败"
+                    if (candidates.isEmpty()) {
+                        searchError = err.message ?: "搜索失败"
+                    } else {
+                        searchError = "刷新失败（已保留缓存）：${err.message}"
+                    }
                 }
             searching = false
         }
     }
 
     AlertDialog(
+        containerColor = SheetBg,
+        titleContentColor = SheetText,
+        textContentColor = SheetText,
         onDismissRequest = onDismiss,
-        title = { Text("聚合检索与入库") },
+        title = { Text("聚合检索与入库", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -197,7 +238,13 @@ fun FetchStarDialog(
                                     endpointTemplate = mode.template
                                 }
                             },
-                            label = { Text(mode.label) }
+                            label = { Text(mode.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SheetBlueSoft,
+                                selectedLabelColor = SheetBlue,
+                                containerColor = SheetSurface,
+                                labelColor = SheetSub
+                            )
                         )
                     }
                 }
@@ -218,17 +265,28 @@ fun FetchStarDialog(
                                     SearchMode.ACTRESS -> "女优名称"
                                     SearchMode.CODE -> "番号 (如 SSNI-888)"
                                     SearchMode.KEYWORD -> "片名 / 关键词"
-                                }
+                                },
+                                color = SheetSub
                             )
                         },
-                        singleLine = true
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SheetBlue,
+                            unfocusedBorderColor = SheetBorder,
+                            focusedTextColor = SheetText,
+                            unfocusedTextColor = SheetText
+                        )
                     )
                     if (searchMode != SearchMode.LOCAL) {
                         Button(
                             enabled = !loading && !searching && actress.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SheetBlue,
+                                contentColor = Color.White
+                            ),
                             onClick = { triggerOnlineSearch() }
                         ) {
-                            Text(if (searching) "查询中" else "检索")
+                            Text(if (searching) "查询中" else "检索", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -242,20 +300,32 @@ fun FetchStarDialog(
                         FilterChip(
                             selected = onlyAmateur,
                             onClick = { onlyAmateur = !onlyAmateur },
-                            label = { Text("仅素人") }
+                            label = { Text("仅素人") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SheetBlueSoft,
+                                selectedLabelColor = SheetBlue,
+                                containerColor = SheetSurface,
+                                labelColor = SheetSub
+                            )
                         )
                         OutlinedTextField(
                             value = tagFilter,
                             onValueChange = { tagFilter = it },
                             modifier = Modifier.weight(1f),
-                            label = { Text("标签 / 分类过滤") },
-                            singleLine = true
+                            label = { Text("标签 / 分类过滤", color = SheetSub) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SheetBlue,
+                                unfocusedBorderColor = SheetBorder,
+                                focusedTextColor = SheetText,
+                                unfocusedTextColor = SheetText
+                            )
                         )
                     }
 
                     Surface(
-                        tonalElevation = 2.dp,
-                        shape = MaterialTheme.shapes.medium,
+                        color = SheetSurface,
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -264,40 +334,54 @@ fun FetchStarDialog(
                         ) {
                             Text(
                                 text = "本地库匹配（${localHits.size} 条，断网可用）",
+                                color = SheetBlue,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             if (localHits.isEmpty()) {
                                 Text(
                                     text = "本地暂无匹配记录（库内女优 ${localActresses.size} / 番号 ${localCodes.size}）",
+                                    color = SheetSub,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             } else {
                                 localHits.forEach { hit ->
-                                    Card(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(SheetBg)
                                             .clickable {
                                                 actress = hit.actressName
                                                 if (hit.targetUrl.isNotBlank()) url = hit.targetUrl
                                                 val noDash = hit.title.replace("-", "")
-                                                pipeQuery = if (noDash != hit.title) "${hit.title}|$noDash" else hit.title
+                                                pipeQuery = if (noDash != hit.title) "${hit.title}\vert{}$noDash" else hit.title
                                                 status = "已回填本地记录：${hit.title}"
                                             }
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
+                                        AsyncImage(
+                                            model = hit.imageUrl.ifBlank { null },
+                                            contentDescription = hit.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(SheetSurface)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = hit.title,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SheetText,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = hit.subtitle,
+                                                color = SheetSub,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -313,7 +397,10 @@ fun FetchStarDialog(
                         onClick = { showTemplateConfig = !showTemplateConfig },
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                     ) {
-                        Text(if (showTemplateConfig) "收起源设置" else "镜像 / 接口模板设置（可选）")
+                        Text(
+                            if (showTemplateConfig) "收起源设置" else "镜像 / 接口模板设置（可选）",
+                            color = SheetBlue
+                        )
                     }
 
                     if (showTemplateConfig) {
@@ -321,15 +408,41 @@ fun FetchStarDialog(
                             value = endpointTemplate,
                             onValueChange = { endpointTemplate = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("搜索模板 URL (含 {query})") },
-                            singleLine = true
+                            label = { Text("主搜索模板 URL (含 {query})", color = SheetSub) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SheetBlue,
+                                unfocusedBorderColor = SheetBorder,
+                                focusedTextColor = SheetText,
+                                unfocusedTextColor = SheetText
+                            )
+                        )
+                        OutlinedTextField(
+                            value = mirrorTemplatesText,
+                            onValueChange = { mirrorTemplatesText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("竞速镜像/反代列表（每行一个）", color = SheetSub) },
+                            minLines = 2,
+                            maxLines = 4,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SheetBlue,
+                                unfocusedBorderColor = SheetBorder,
+                                focusedTextColor = SheetText,
+                                unfocusedTextColor = SheetText
+                            )
                         )
                         OutlinedTextField(
                             value = headersJson,
                             onValueChange = { headersJson = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("可选请求头 JSON") },
-                            maxLines = 3
+                            label = { Text("可选请求头 JSON", color = SheetSub) },
+                            maxLines = 3,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SheetBlue,
+                                unfocusedBorderColor = SheetBorder,
+                                focusedTextColor = SheetText,
+                                unfocusedTextColor = SheetText
+                            )
                         )
                     }
 
@@ -343,8 +456,8 @@ fun FetchStarDialog(
 
                     if (candidates.isNotEmpty()) {
                         Surface(
-                            tonalElevation = 2.dp,
-                            shape = MaterialTheme.shapes.medium,
+                            color = SheetSurface,
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -353,32 +466,45 @@ fun FetchStarDialog(
                             ) {
                                 Text(
                                     text = "检索结果（${candidates.size} 条，点选回填）",
+                                    color = SheetBlue,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 candidates.forEach { item ->
-                                    Card(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(SheetBg)
                                             .clickable {
                                                 if (item.name.isNotBlank()) actress = item.name
                                                 if (item.profileUrl.isNotBlank()) url = item.profileUrl
                                                 status = "已回填：${item.name}"
                                             }
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
+                                        AsyncImage(
+                                            model = item.avatarUrl.ifBlank { null },
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(SheetSurface)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = item.name,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SheetText,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = item.profileUrl,
+                                                color = SheetSub,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -395,18 +521,30 @@ fun FetchStarDialog(
                     value = url,
                     onValueChange = { url = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("目标主页 / 详情 URL") },
-                    singleLine = true
+                    label = { Text("目标主页 / 详情 URL", color = SheetSub) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SheetBlue,
+                        unfocusedBorderColor = SheetBorder,
+                        focusedTextColor = SheetText,
+                        unfocusedTextColor = SheetText
+                    )
                 )
                 OutlinedTextField(
                     value = cookie,
                     onValueChange = { cookie = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("可选 Cookie") },
-                    singleLine = true
+                    label = { Text("可选 Cookie", color = SheetSub) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SheetBlue,
+                        unfocusedBorderColor = SheetBorder,
+                        focusedTextColor = SheetText,
+                        unfocusedTextColor = SheetText
+                    )
                 )
                 if (status.isNotBlank()) {
-                    Text(status, style = MaterialTheme.typography.bodySmall)
+                    Text(status, color = SheetSub, style = MaterialTheme.typography.bodySmall)
                 }
                 if (pipeQuery.isNotBlank()) {
                     OutlinedTextField(
@@ -414,11 +552,23 @@ fun FetchStarDialog(
                         onValueChange = {},
                         modifier = Modifier.fillMaxWidth(),
                         readOnly = true,
-                        label = { Text("检索串 (含无短横线)") },
-                        maxLines = 3
+                        label = { Text("检索串 (含无短横线)", color = SheetSub) },
+                        maxLines = 3,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SheetBlue,
+                            unfocusedBorderColor = SheetBorder,
+                            focusedTextColor = SheetText,
+                            unfocusedTextColor = SheetText
+                        )
                     )
-                    Button(onClick = { clipboard.setText(AnnotatedString(pipeQuery)) }) {
-                        Text("复制检索串")
+                    Button(
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SheetBlue,
+                            contentColor = Color.White
+                        ),
+                        onClick = { clipboard.setText(AnnotatedString(pipeQuery)) }
+                    ) {
+                        Text("复制检索串", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -426,6 +576,10 @@ fun FetchStarDialog(
         confirmButton = {
             Button(
                 enabled = !loading && !searching && url.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SheetBlue,
+                    contentColor = Color.White
+                ),
                 onClick = {
                     loading = true
                     status = "抓取中..."
@@ -434,13 +588,3 @@ fun FetchStarDialog(
                         status = msg
                         pipeQuery = query
                     }
-                }
-            ) {
-                Text(if (loading) "处理中" else "抓取并入库")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
-        }
-    )
-}

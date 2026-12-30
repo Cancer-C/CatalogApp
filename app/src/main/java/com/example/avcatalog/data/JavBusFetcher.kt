@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URL
 
 data class FetchResult(
@@ -15,6 +17,15 @@ data class FetchResult(
 object JavBusFetcher {
     private val codeRegex = Regex("""\b[A-Z]{2,6}-?\d{2,5}\b""", RegexOption.IGNORE_CASE)
 
+    private fun preferIpv4Url(urlObj: URL): URL {
+        val addresses: Array<InetAddress> = runCatching { InetAddress.getAllByName(urlObj.host) }
+            .getOrDefault(emptyArray())
+        val v4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress ?: return urlObj
+        val portPart = if (urlObj.port != -1) ":${urlObj.port}" else ""
+        val queryPart = urlObj.query?.let { "?$it" }.orEmpty()
+        return URL("${urlObj.protocol}://$v4$portPart${urlObj.encodedPath}$queryPart")
+    }
+
     suspend fun fetchStarCodes(
         url: String,
         actressName: String,
@@ -25,14 +36,17 @@ object JavBusFetcher {
             "请输入有效的 http/https 链接"
         }
 
-        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+        val urlObj = URL(targetUrl)
+        val ipv4Url = preferIpv4Url(urlObj)
+        val conn = (ipv4Url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 15_000
+            connectTimeout = 6_000
+            readTimeout = 8_000
             instanceFollowRedirects = true
+            setRequestProperty("Host", urlObj.host)
             setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
             )
             setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             if (cookie.isNotBlank()) {

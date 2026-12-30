@@ -7,9 +7,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -18,9 +20,11 @@ import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.BackupPayload
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.OnlineStatsClient
+import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.ui.CatalogScreen
 import com.example.avcatalog.ui.FetchStarDialog
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -44,6 +48,38 @@ class MainActivity : ComponentActivity() {
                 }
                 var lastSyncedAt by rememberSaveable { mutableStateOf("") }
                 var statusMessage by rememberSaveable { mutableStateOf("") }
+
+                val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
+                var rankingsByKey by remember {
+                    mutableStateOf>>(emptyMap())
+                }
+                var rankingsUpdatedAt by rememberSaveable { mutableStateOf("") }
+                val rankingsUrl = "https://cancer-c.github.io/CatalogApp/rankings.json"
+
+                LaunchedEffect(Unit) {
+                    val cachedBoardsJson = rankPrefs.getString("rankings_boards_json", "").orEmpty()
+                    if (cachedBoardsJson.isNotBlank()) {
+                        runCatching {
+                            val type = object : TypeToken>>() {}.type
+                            val parsed: Map<String, List<VideoCodeEntity>>? = gson.fromJson(cachedBoardsJson, type)
+                            if (parsed != null) rankingsByKey = parsed
+                        }
+                    }
+                    rankingsUpdatedAt = rankPrefs.getString("rankings_updated_at", "").orEmpty()
+
+                    runCatching {
+                        withContext(Dispatchers.IO) { OnlineStatsClient.fetchRankings(rankingsUrl) }
+                    }.onSuccess { payload ->
+                        if (payload.boards.isNotEmpty()) {
+                            rankingsByKey = payload.boards
+                            rankingsUpdatedAt = payload.updatedAt
+                            rankPrefs.edit()
+                                .putString("rankings_boards_json", gson.toJson(payload.boards))
+                                .putString("rankings_updated_at", payload.updatedAt)
+                                .apply()
+                        }
+                    }
+                }
 
                 val importLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -106,10 +142,21 @@ class MainActivity : ComponentActivity() {
                                     if (payload.actresses.isNotEmpty()) dao.insertActresses(payload.actresses)
                                     if (payload.codes.isNotEmpty()) dao.insertCodes(payload.codes)
                                 }
-                                payload
-                            }.onSuccess { payload ->
+                                val rankResult = runCatching {
+                                    withContext(Dispatchers.IO) { OnlineStatsClient.fetchRankings(rankingsUrl) }
+                                }.getOrNull()
+                                Pair(payload, rankResult)
+                            }.onSuccess { (payload, rankResult) ->
                                 statsUrl = targetUrl
                                 lastSyncedAt = payload.updatedAt.ifBlank { "刚刚" }
+                                if (rankResult != null && rankResult.boards.isNotEmpty()) {
+                                    rankingsByKey = rankResult.boards
+                                    rankingsUpdatedAt = rankResult.updatedAt
+                                    rankPrefs.edit()
+                                        .putString("rankings_boards_json", gson.toJson(rankResult.boards))
+                                        .putString("rankings_updated_at", rankResult.updatedAt)
+                                        .apply()
+                                }
                                 val actressCount = if (payload.actressTotal > 0) payload.actressTotal else payload.actresses.size
                                 val amateurCount = if (payload.amateurTotal > 0) payload.amateurTotal else payload.actresses.count { it.isAmateur }
                                 val codeCount = if (payload.codeTotal > 0) payload.codeTotal else payload.codes.size
