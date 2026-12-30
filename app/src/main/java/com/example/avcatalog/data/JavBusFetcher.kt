@@ -23,7 +23,7 @@ object JavBusFetcher {
         val v4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress ?: return urlObj
         val portPart = if (urlObj.port != -1) ":${urlObj.port}" else ""
         val queryPart = urlObj.query?.let { "?$it" }.orEmpty()
-        return URL("${urlObj.protocol}://$v4$portPart${urlObj.encodedPath}$queryPart")
+        return URL("${urlObj.protocol}://$v4$portPart${urlObj.path}$queryPart")
     }
 
     suspend fun fetchStarCodes(

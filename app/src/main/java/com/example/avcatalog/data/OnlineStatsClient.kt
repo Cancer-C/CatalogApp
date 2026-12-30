@@ -255,14 +255,14 @@ class OnlineSearchClient(private val context: Context) {
                 val jobs = templates.map { tpl ->
                     async {
                         val targetUrl = tpl.replace("{query}", encoded)
-                        runCatching { requestCandidates(targetUrl, trimmedQuery, config) }
+                        tpl to runCatching { requestCandidates(targetUrl, trimmedQuery, config) }
                     }
                 }
                 val results = withTimeoutOrNull(7_000) { jobs.awaitAll() }.orEmpty()
                 jobs.forEach { if (it.isActive) it.cancel() }
 
                 var best: List<ActressCandidate>? = null
-                for (res in results) {
+                for ((tpl, res) in results) {
                     res.onSuccess { list ->
                         if (list.isNotEmpty() && best == null) best = list
                     }.onFailure { err ->
@@ -337,7 +337,7 @@ class OnlineSearchClient(private val context: Context) {
         val v4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress ?: return urlObj
         val portPart = if (urlObj.port != -1) ":${urlObj.port}" else ""
         val queryPart = urlObj.query?.let { "?$it" }.orEmpty()
-        return URL("${urlObj.protocol}://$v4$portPart${urlObj.encodedPath}$queryPart")
+        return URL("${urlObj.protocol}://$v4$portPart${urlObj.path}$queryPart")
     }
 
     private fun HttpURLConnection.applyCustomHeaders(headersJson: String) {
