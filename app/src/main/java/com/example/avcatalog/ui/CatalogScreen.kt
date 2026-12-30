@@ -16,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
@@ -27,17 +29,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.VideoCodeEntity
 
@@ -81,7 +84,11 @@ fun CatalogScreen(
     onImportJson: () -> Unit,
     onExportJson: () -> Unit,
     rankingsByKey: Map<String, List<VideoCodeEntity>> = emptyMap(),
-    rankingsUpdatedAt: String = ""
+    rankingsUpdatedAt: String = "",
+    isSearching: Boolean = false,
+    searchStatus: String = "",
+    onQuickSearch: (String) -> Unit = {},
+    onDismissSearchStatus: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -172,16 +179,66 @@ fun CatalogScreen(
         containerColor = JdbBg,
         topBar = {
             if (selectedTab != 4) {
-                TopSearchHeader(
-                    query = searchText,
-                    onQueryChange = { searchText = it },
-                    onOpenFetch = onOpenFetch
-                )
+                Column(modifier = Modifier.background(JdbBg)) {
+                    TopSearchHeader(
+                        query = searchText,
+                        isSearching = isSearching,
+                        onQueryChange = { searchText = it },
+                        onTriggerSearch = {
+                            if (searchText.isNotBlank()) {
+                                selectedTab = 0
+                                homeSection = "全部"
+                                onQuickSearch(searchText)
+                            } else {
+                                onOpenFetch()
+                            }
+                        }
+                    )
+                    if (isSearching) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = JdbBlue,
+                            trackColor = JdbBlueSoft
+                        )
+                    }
+                    if (searchStatus.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(JdbBlueSoft)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = searchStatus,
+                                color = JdbBlue,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!isSearching) {
+                                Text(
+                                    text = "關閉",
+                                    color = JdbTextSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .clickable { onDismissSearchStatus() }
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = JdbBg),
                     title = { Text("我的", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                     actions = {
+                        IconButton(onClick = onOpenFetch) {
+                            Icon(Icons.Default.Tune, contentDescription = "源設置")
+                        }
                         IconButton(onClick = onImportJson) {
                             Icon(Icons.Default.Upload, contentDescription = "匯入")
                         }
@@ -233,13 +290,16 @@ fun CatalogScreen(
                 0 -> HomeTabContent(
                     codes = filteredCodes,
                     allCodesCount = codes.size,
+                    searchText = searchText,
                     homeSection = homeSection,
                     onHomeSectionChange = { homeSection = it },
                     followChip = followChip,
                     onFollowChipChange = { followChip = it },
                     sortDesc = sortDesc,
                     onToggleSort = { sortDesc = !sortDesc },
-                    onOpenFetch = onOpenFetch,
+                    onQuickOrOpenFetch = {
+                        if (searchText.isNotBlank()) onQuickSearch(searchText) else onOpenFetch()
+                    },
                     onCardClick = { item ->
                         watchHistory.remove(item.code)
                         watchHistory.add(0, item.code)
@@ -285,14 +345,9 @@ fun CatalogScreen(
                         searchText = ""
                     },
                     onActorClick = { actor ->
-                        detailItem = DetailItem(
-                            code = if (actor.isAmateur) "素人" else "演員",
-                            title = actor.name,
-                            subtitle = "標籤：${actor.tags.ifBlank { "未分類" }}  ${actor.notes}".trim(),
-                            imageUrl = actor.avatarUrl,
-                            pageUrl = actor.sourceSite,
-                            copyText = actor.name
-                        )
+                        searchText = actor.name
+                        selectedTab = 0
+                        homeSection = "全部"
                     }
                 )
 
@@ -313,6 +368,10 @@ fun CatalogScreen(
                             "我的關注" -> {
                                 homeSection = "我的關注"
                                 selectedTab = 0
+                                ""
+                            }
+                            "設置" -> {
+                                onOpenFetch()
                                 ""
                             }
                             "近期瀏覽" -> {
@@ -354,7 +413,11 @@ fun CatalogScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (item.imageUrl.isNotBlank()) {
                         AsyncImage(
-                            model = item.imageUrl,
+                            model = ImageRequest.Builder(context)
+                                .data(item.imageUrl)
+                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                .crossfade(true)
+                                .build(),
                             contentDescription = item.title,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -381,7 +444,7 @@ fun CatalogScreen(
                         clipboard.setText(AnnotatedString(item.copyText))
                         detailItem = null
                     }) {
-                        Text("複製磁鏈/番號", color = JdbBlue)
+                        Text("複製番號", color = JdbBlue)
                     }
                     if (item.pageUrl.startsWith("http")) {
                         Button(
@@ -406,8 +469,9 @@ fun CatalogScreen(
 @Composable
 private fun TopSearchHeader(
     query: String,
+    isSearching: Boolean,
     onQueryChange: (String) -> Unit,
-    onOpenFetch: () -> Unit
+    onTriggerSearch: () -> Unit
 ) {
     Surface(color = JdbBg) {
         Row(
@@ -433,18 +497,37 @@ private fun TopSearchHeader(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onTriggerSearch() }),
                     modifier = Modifier.weight(1f),
                     textStyle = LocalTextStyle.current.copy(color = JdbTextPrimary, fontSize = 14.sp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
-                            Text("輸入演員或番號等關鍵字", color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1)
+                            Text("輸入演員或番號，直接點檢索自動抓取", color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1)
                         }
                         inner()
                     }
                 )
+                if (query.isNotEmpty()) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "清空",
+                        tint = JdbTextSecondary,
+                        modifier = Modifier.size(16.dp).clickable { onQueryChange("") }
+                    )
+                }
             }
-            TextButton(onClick = onOpenFetch, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                Text("檢索", color = JdbBlue, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            TextButton(
+                enabled = !isSearching,
+                onClick = onTriggerSearch,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = if (isSearching) "檢索中" else "檢索",
+                    color = JdbBlue,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
             }
         }
     }
@@ -454,13 +537,14 @@ private fun TopSearchHeader(
 private fun HomeTabContent(
     codes: List<VideoCodeEntity>,
     allCodesCount: Int,
+    searchText: String,
     homeSection: String,
     onHomeSectionChange: (String) -> Unit,
     followChip: String,
     onFollowChipChange: (String) -> Unit,
     sortDesc: Boolean,
     onToggleSort: () -> Unit,
-    onOpenFetch: () -> Unit,
+    onQuickOrOpenFetch: () -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit
 ) {
     val quickActions = listOf("公告", "看熱播", "手氣不錯", "AV資訊", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演")
@@ -480,7 +564,7 @@ private fun HomeTabContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.clickable {
                             if (label == "找磁鏈" || label == "識片" || label == "識演員") {
-                                onOpenFetch()
+                                onQuickOrOpenFetch()
                             } else {
                                 onHomeSectionChange(if (homeSection == "全部") "我的關注" else "全部")
                             }
@@ -558,11 +642,17 @@ private fun HomeTabContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("暫無影片數據", color = JdbTextSecondary, fontSize = 14.sp)
+                    Text(
+                        text = if (searchText.isNotBlank()) "本地暫無「$searchText」，點擊直接聯網抓取" else "暫無影片數據",
+                        color = JdbTextSecondary,
+                        fontSize = 14.sp
+                    )
                     Button(
-                        onClick = onOpenFetch,
+                        onClick = onQuickOrOpenFetch,
                         colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
-                    ) { Text("去檢索並入庫") }
+                    ) {
+                        Text(if (searchText.isNotBlank()) "後台檢索「$searchText」" else "去檢索並入庫")
+                    }
                 }
             }
         } else {
@@ -717,6 +807,7 @@ private fun ActorTabContent(
     onReset: () -> Unit,
     onActorClick: (ActressEntity) -> Unit
 ) {
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -737,7 +828,11 @@ private fun ActorTabContent(
             items(actresses, key = { "${it.id}_${it.name}" }) { actor ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onActorClick(actor) }) {
                     AsyncImage(
-                        model = actor.avatarUrl.ifBlank { null },
+                        model = if (actor.avatarUrl.isBlank()) null else ImageRequest.Builder(context)
+                            .data(actor.avatarUrl)
+                            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                            .crossfade(true)
+                            .build(),
                         contentDescription = actor.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(JdbSurface)
@@ -840,12 +935,17 @@ private fun MovieTwoColCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
             modifier = Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(6.dp)).background(JdbSurface)
         ) {
             AsyncImage(
-                model = item.coverUrl.ifBlank { null },
+                model = if (item.coverUrl.isBlank()) null else ImageRequest.Builder(context)
+                    .data(item.coverUrl)
+                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                    .crossfade(true)
+                    .build(),
                 contentDescription = item.code,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

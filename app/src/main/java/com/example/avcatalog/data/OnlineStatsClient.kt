@@ -11,8 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.URL
 import java.net.URLEncoder
 
@@ -25,10 +23,11 @@ data class SearchTemplateConfig(
     val avatarKey: String = "avatar"
 ) {
     companion object {
-        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}"
+        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}&type=&parent=ce"
         val DEFAULT_MIRRORS = listOf(
             "https://javdb.com/search?q={query}&f=all",
-            "https://www.javbus.com/search/{query}"
+            "https://www.javbus.com/search/{query}&type=&parent=ce",
+            "https://www.javbus.com/uncensored/search/{query}&type=&parent=uc"
         )
     }
 }
@@ -57,8 +56,8 @@ object OnlineStatsClient {
     suspend fun fetchStats(url: String): StatsPayload = withContext(Dispatchers.IO) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 8_000
+            connectTimeout = 8_000
+            readTimeout = 10_000
             setRequestProperty("Accept", "application/json")
         }
         val code = conn.responseCode
@@ -118,8 +117,8 @@ object OnlineStatsClient {
     suspend fun fetchRankings(url: String): RankingsPayload = withContext(Dispatchers.IO) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 8_000
+            connectTimeout = 8_000
+            readTimeout = 10_000
             setRequestProperty("Accept", "application/json")
         }
         val code = conn.responseCode
@@ -232,6 +231,85 @@ class OnlineSearchClient(private val context: Context) {
         cachePrefs.edit().putString("q_${query.trim().lowercase()}", arr.toString()).apply()
     }
 
+    /**
+     * 后台一键检索并解析番号 + 封面，直接返回可入库的 FetchResult
+     */
+    suspend fun quickSearchAndFetch(
+        query: String,
+        config: SearchTemplateConfig = loadTemplate()
+    ): Result<FetchResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = query.trim()
+            require(trimmed.isNotEmpty()) { "请输入女优或番号" }
+
+            val templates = buildList {
+                val primary = config.endpointTemplate.trim()
+                if (primary.isNotBlank()) add(primary)
+                addAll(config.mirrorTemplates)
+                addAll(SearchTemplateConfig.DEFAULT_MIRRORS)
+            }.distinct().filter { it.contains("{query}") }
+
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val cookie = extractCookieFromHeaders(config.headersJson)
+            val errors = mutableListOf<String>()
+
+            val merged = linkedMapOf<String, VideoCodeEntity>()
+            coroutineScope {
+                val jobs = templates.map { tpl ->
+                    async {
+                        val targetUrl = tpl.replace("{query}", encoded)
+                        tpl to runCatching {
+                            val html = JavBusFetcher.fetchHtml(targetUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                            val directMovies = JavBusFetcher.parseMoviesFromHtml(html, targetUrl, trimmed)
+                            if (directMovies.isNotEmpty()) {
+                                directMovies
+                            } else {
+                                val starUrl = JavBusFetcher.extractFirstStarUrl(html, targetUrl)
+                                if (starUrl.isNotBlank()) {
+                                    val starHtml = JavBusFetcher.fetchHtml(starUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                                    JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, trimmed)
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                        }
+                    }
+                }
+                val results = withTimeoutOrNull(18_000) { jobs.awaitAll() }.orEmpty()
+                jobs.forEach { if (it.isActive) it.cancel() }
+
+                for ((tpl, res) in results) {
+                    res.onSuccess { list ->
+                        list.forEach { item ->
+                            if (!merged.containsKey(item.code)) {
+                                merged[item.code] = item
+                            }
+                        }
+                    }.onFailure { err ->
+                        errors += "${URL(tplHostSafe(tpl)).host}:${err.message}"
+                    }
+                }
+            }
+
+            if (merged.isEmpty()) {
+                val reason = errors.firstOrNull() ?: "请求超时或被站点拦截"
+                error("未抓到「$trimmed」的相关番号（$reason）")
+            }
+
+            val codeList = merged.values.toList()
+            val pipeQuery = codeList
+                .flatMap { listOf(it.code, it.code.replace("-", "")) }
+                .distinct()
+                .joinToString("|")
+
+            FetchResult(
+                actressName = trimmed,
+                codes = codeList,
+                searchQueryPipe = pipeQuery
+            )
+        }
+    }
+
     suspend fun searchActress(
         query: String,
         config: SearchTemplateConfig = loadTemplate()
@@ -258,7 +336,7 @@ class OnlineSearchClient(private val context: Context) {
                         tpl to runCatching { requestCandidates(targetUrl, trimmedQuery, config) }
                     }
                 }
-                val results = withTimeoutOrNull(7_000) { jobs.awaitAll() }.orEmpty()
+                val results = withTimeoutOrNull(14_000) { jobs.awaitAll() }.orEmpty()
                 jobs.forEach { if (it.isActive) it.cancel() }
 
                 var best: List<ActressCandidate>? = null
@@ -266,7 +344,7 @@ class OnlineSearchClient(private val context: Context) {
                     res.onSuccess { list ->
                         if (list.isNotEmpty() && best == null) best = list
                     }.onFailure { err ->
-                        errors += "${URL(tplHostSafe(tpl)).host}: ${err.message}"
+                        errors += "${URL(tplHostSafe(tpl)).host}:${err.message}"
                     }
                 }
                 best
@@ -280,15 +358,18 @@ class OnlineSearchClient(private val context: Context) {
                 if (cached.isNotEmpty()) {
                     cached
                 } else {
-                    val hint = if (errors.any { it.contains("2001:") || it.contains("connect") }) {
-                        "IPv6/直连不通，建议切镜像或开代理"
-                    } else {
-                        errors.firstOrNull() ?: "检索超时"
-                    }
-                    error(hint)
+                    error(errors.firstOrNull() ?: "检索超时，请检查节点或镜像源")
                 }
             }
         }
+    }
+
+    private fun extractCookieFromHeaders(headersJson: String): String {
+        if (headersJson.isBlank()) return ""
+        return runCatching {
+            val obj = JSONObject(headersJson)
+            obj.optString("Cookie", obj.optString("cookie", ""))
+        }.getOrDefault("")
     }
 
     private fun tplHostSafe(tpl: String): String =
@@ -299,17 +380,14 @@ class OnlineSearchClient(private val context: Context) {
         query: String,
         config: SearchTemplateConfig
     ): List<ActressCandidate> {
-        val urlObj = URL(targetUrl)
-        val ipv4Url = preferIpv4Url(urlObj)
-        val conn = (ipv4Url.openConnection() as HttpURLConnection).apply {
+        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 4_500
-            readTimeout = 6_000
+            connectTimeout = 8_000
+            readTimeout = 12_000
             instanceFollowRedirects = true
-            setRequestProperty("Host", urlObj.host)
             setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
             )
             setRequestProperty("Accept", "application/json, text/html;q=0.9,*/*;q=0.8")
             applyCustomHeaders(config.headersJson)
@@ -329,15 +407,6 @@ class OnlineSearchClient(private val context: Context) {
         } else {
             parseHtmlCandidates(body, targetUrl, query)
         }
-    }
-
-    private fun preferIpv4Url(urlObj: URL): URL {
-        val addresses: Array<InetAddress> = runCatching { InetAddress.getAllByName(urlObj.host) }
-            .getOrDefault(emptyArray())
-        val v4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress ?: return urlObj
-        val portPart = if (urlObj.port != -1) ":${urlObj.port}" else ""
-        val queryPart = urlObj.query?.let { "?$it" }.orEmpty()
-        return URL("${urlObj.protocol}://$v4$portPart${urlObj.path}$queryPart")
     }
 
     private fun HttpURLConnection.applyCustomHeaders(headersJson: String) {
@@ -376,11 +445,11 @@ class OnlineSearchClient(private val context: Context) {
         val doc = Jsoup.parse(html, sourceUrl)
         val seen = linkedSetOf<String>()
         return buildList {
-            for (a in doc.select("a[href*=/star/], a[href*=/v/], a[href*=/movie/]")) {
+            for (a in doc.select("a[href*=/star/], a[href*=/actors/], a[href*=/v/], a[href*=/movie/]")) {
                 val fullUrl = a.absUrl("href").trim()
                 if (fullUrl.isBlank() || fullUrl == sourceUrl || !seen.add(fullUrl)) continue
                 val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
-                val avatar = img?.absUrl("src").orEmpty().ifBlank { img?.absUrl("data-src").orEmpty() }
+                val avatar = img?.absUrl("data-src").orEmpty().ifBlank { img?.absUrl("src").orEmpty() }
                 val label = (img?.attr("alt").orEmpty().ifBlank { a.text() })
                     .replace(Regex("\\s+"), " ")
                     .trim()

@@ -19,6 +19,7 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.BackupPayload
 import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.OnlineStatsClient
 import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.ui.CatalogScreen
@@ -87,6 +88,8 @@ private fun decodeBoardsCache(raw: String): BoardMap {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        System.setProperty("java.net.preferIPv4Stack", "true")
+
         val db = AppDatabase.getInstance(this)
         val dao = db.dao()
         val gson = Gson()
@@ -94,6 +97,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val scope = rememberCoroutineScope()
+                val searchClient = remember { OnlineSearchClient(this@MainActivity) }
                 val actresses by dao.observeActresses().collectAsState(initial = emptyList())
                 val codes by dao.observeCodes().collectAsState(initial = emptyList())
                 var showFetchDialog by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +106,9 @@ class MainActivity : ComponentActivity() {
                 }
                 var lastSyncedAt by rememberSaveable { mutableStateOf("") }
                 var statusMessage by rememberSaveable { mutableStateOf("") }
+
+                var isSearching by rememberSaveable { mutableStateOf(false) }
+                var searchStatus by rememberSaveable { mutableStateOf("") }
 
                 val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
                 val emptyBoards: BoardMap = emptyMap()
@@ -184,6 +191,42 @@ class MainActivity : ComponentActivity() {
                     statusMessage = statusMessage,
                     rankingsByKey = rankingsByKey,
                     rankingsUpdatedAt = rankingsUpdatedAt,
+                    isSearching = isSearching,
+                    searchStatus = searchStatus,
+                    onQuickSearch = { query ->
+                        val q = query.trim()
+                        if (q.isNotEmpty() && !isSearching) {
+                            scope.launch {
+                                isSearching = true
+                                searchStatus = "正在后台检索「$q」的番号与封面..."
+                                searchClient.quickSearchAndFetch(q)
+                                    .onSuccess { res ->
+                                        withContext(Dispatchers.IO) {
+                                            val firstCover = res.codes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
+                                            dao.insertActresses(
+                                                listOf(
+                                                    ActressEntity(
+                                                        name = res.actressName,
+                                                        isAmateur = false,
+                                                        tags = "",
+                                                        sourceSite = res.codes.firstOrNull()?.sourceSite.orEmpty(),
+                                                        avatarUrl = firstCover,
+                                                        notes = "共 ${res.codes.size} 部"
+                                                    )
+                                                )
+                                            )
+                                            dao.insertCodes(res.codes)
+                                        }
+                                        searchStatus = "已自动入库「$q」相关影片 ${res.codes.size} 部"
+                                    }
+                                    .onFailure { err ->
+                                        searchStatus = err.message ?: "后台检索失败"
+                                    }
+                                isSearching = false
+                            }
+                        }
+                    },
+                    onDismissSearchStatus = { searchStatus = "" },
                     onSyncOnline = { targetUrl ->
                         scope.launch {
                             statusMessage = "正在联网拉取..."
