@@ -3,7 +3,6 @@ package com.example.avcatalog.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -62,13 +61,8 @@ private data class DetailItem(
 )
 
 private data class AdvancedFilterState(
-    val minRating: String = "不限",
-    val maxRating: String = "不限",
     val actorFilter: String = "不限",
     val studioFilter: String = "不限",
-    val seriesFilter: String = "不限",
-    val directorFilter: String = "不限",
-    val publisherFilter: String = "不限",
     val selectedCategories: Set<String> = emptySet(),
     val selectedConditions: Set<String> = emptySet(),
     val sortBy: String = "相關度"
@@ -85,49 +79,42 @@ fun CatalogScreen(
     onSyncOnline: (String) -> Unit,
     onOpenFetch: () -> Unit,
     onImportJson: () -> Unit,
-    onExportJson: () -> Unit
+    onExportJson: () -> Unit,
+    rankingsByKey: Map<String, List<VideoCodeEntity>> = emptyMap(),
+    rankingsUpdatedAt: String = ""
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    // 0: 首頁, 1: 排行榜, 2: 類別, 3: 演員, 4: 我的
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchText by rememberSaveable { mutableStateOf("") }
 
-    // 首頁狀態
-    var homeSection by rememberSaveable { mutableStateOf("全部") } // 全部 / 我的關注
+    var homeSection by rememberSaveable { mutableStateOf("全部") }
     var followChip by rememberSaveable { mutableStateOf("字幕") }
     var sortDesc by rememberSaveable { mutableStateOf(true) }
 
-    // 排行榜狀態
     val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "歐美", "FC2")
     val rankPeriods = listOf("日榜", "周榜", "月榜", "演員月榜")
     var rankDomain by rememberSaveable { mutableStateOf("有碼") }
     var rankPeriod by rememberSaveable { mutableStateOf("日榜") }
 
-    // 類別狀態
     val categoryDomains = listOf("有碼", "無碼", "歐美", "FC2", "動漫")
     var categoryDomain by rememberSaveable { mutableStateOf("有碼") }
     var showAdvancedSheet by remember { mutableStateOf(false) }
     var advFilter by remember { mutableStateOf(AdvancedFilterState()) }
 
-    // 演員狀態
     val actorDomains = listOf("推薦", "有碼(女)", "有碼(男)", "無碼", "歐美(女)")
     var actorDomain by rememberSaveable { mutableStateOf("推薦") }
 
-    // 我的狀態
     val favorites = remember { mutableStateListOf<String>() }
     val watchHistory = remember { mutableStateListOf<String>() }
     var mineNotice by remember { mutableStateOf("") }
-
-    // 詳情弹窗
     var detailItem by remember { mutableStateOf<DetailItem?>(null) }
 
     val queryLower = searchText.trim().lowercase()
 
     val filteredCodes = remember(
-        codes, queryLower, selectedTab, homeSection, followChip, sortDesc,
-        rankDomain, rankPeriod, categoryDomain, advFilter
+        codes, queryLower, selectedTab, homeSection, followChip, sortDesc, advFilter
     ) {
         val base = codes.filter { item ->
             val qOk = queryLower.isEmpty() ||
@@ -159,7 +146,6 @@ fun CatalogScreen(
                 if ("可播放" in advFilter.selectedConditions && item.detailUrl.isBlank() && item.sourceSite.isBlank()) {
                     return@filter false
                 }
-                if ("含磁鏈" in advFilter.selectedConditions && item.code.isBlank()) return@filter false
             }
             true
         }
@@ -261,17 +247,22 @@ fun CatalogScreen(
                     }
                 )
 
-                1 -> RankTabContent(
-                    domains = rankDomains,
-                    selectedDomain = rankDomain,
-                    onSelectDomain = { rankDomain = it },
-                    periods = rankPeriods,
-                    selectedPeriod = rankPeriod,
-                    onSelectPeriod = { rankPeriod = it },
-                    codes = filteredCodes,
-                    onOpenFilter = { showAdvancedSheet = true },
-                    onCardClick = { detailItem = it.toDetailItem() }
-                )
+                1 -> {
+                    val boardKey = "$rankDomain|$rankPeriod"
+                    val boardCodes = rankingsByKey[boardKey].orEmpty().ifEmpty { filteredCodes }
+                    RankTabContent(
+                        domains = rankDomains,
+                        selectedDomain = rankDomain,
+                        onSelectDomain = { rankDomain = it },
+                        periods = rankPeriods,
+                        selectedPeriod = rankPeriod,
+                        onSelectPeriod = { rankPeriod = it },
+                        updatedAt = rankingsUpdatedAt,
+                        codes = boardCodes,
+                        onOpenFilter = { showAdvancedSheet = true },
+                        onCardClick = { detailItem = it.toDetailItem() }
+                    )
+                }
 
                 2 -> CategoryTabContent(
                     domains = categoryDomains,
@@ -328,7 +319,7 @@ fun CatalogScreen(
                                 selectedTab = 0
                                 "已切換至首頁，最近瀏覽 ${watchHistory.size} 條"
                             }
-                            else -> "$label：本地端已記錄（需後端/帳號服務的項目僅作入口）"
+                            else -> "$label：本地端已記錄"
                         }
                     }
                 )
@@ -381,19 +372,15 @@ fun CatalogScreen(
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        onClick = {
-                            if (isFav) favorites.remove(item.code) else favorites.add(item.code)
-                        }
-                    ) {
+                    TextButton(onClick = {
+                        if (isFav) favorites.remove(item.code) else favorites.add(item.code)
+                    }) {
                         Text(if (isFav) "已收藏" else "收藏", color = JdbBlue)
                     }
-                    TextButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(item.copyText))
-                            detailItem = null
-                        }
-                    ) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(item.copyText))
+                        detailItem = null
+                    }) {
                         Text("複製磁鏈/番號", color = JdbBlue)
                     }
                     if (item.pageUrl.startsWith("http")) {
@@ -476,15 +463,10 @@ private fun HomeTabContent(
     onOpenFetch: () -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit
 ) {
-    val quickActions = listOf(
-        "公告", "看熱播", "手氣不錯", "AV資訊", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演"
-    )
+    val quickActions = listOf("公告", "看熱播", "手氣不錯", "AV資訊", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演")
     val followChips = listOf("字幕", "可播放", "有碼", "可下載", "巨乳", "無碼")
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp)
-    ) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(
                 modifier = Modifier
@@ -505,10 +487,7 @@ private fun HomeTabContent(
                         }
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(JdbBlueSoft),
+                            modifier = Modifier.size(42.dp).clip(CircleShape).background(JdbBlueSoft),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Default.Bolt, contentDescription = label, tint = JdbBlue, modifier = Modifier.size(20.dp))
@@ -522,9 +501,7 @@ private fun HomeTabContent(
 
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -577,9 +554,7 @@ private fun HomeTabContent(
         if (codes.isEmpty()) {
             item {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -587,27 +562,18 @@ private fun HomeTabContent(
                     Button(
                         onClick = onOpenFetch,
                         colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
-                    ) {
-                        Text("去檢索並入庫")
-                    }
+                    ) { Text("去檢索並入庫") }
                 }
             }
         } else {
             val rows = codes.chunked(2)
             items(rows) { rowItems ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowItems.forEach { item ->
-                        MovieTwoColCard(
-                            item = item,
-                            rankNumber = null,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onCardClick(item) }
-                        )
+                        MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
                     }
                     if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
@@ -624,22 +590,20 @@ private fun RankTabContent(
     periods: List<String>,
     selectedPeriod: String,
     onSelectPeriod: (String) -> Unit,
+    updatedAt: String,
     codes: List<VideoCodeEntity>,
     onOpenFilter: () -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             domains.forEach { d ->
                 val active = d == selectedDomain
                 Text(
-                    text = d,
+                    d,
                     color = if (active) JdbTextPrimary else JdbTextSecondary,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.clickable { onSelectDomain(d) }
@@ -647,10 +611,7 @@ private fun RankTabContent(
             }
         }
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             periods.forEach { p ->
@@ -666,16 +627,19 @@ private fun RankTabContent(
                 }
             }
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 12.dp)
-        ) {
+        if (updatedAt.isNotBlank()) {
+            Text(
+                text = "榜單更新：$updatedAt",
+                color = JdbTextSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+            )
+        }
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
             val rows = codes.chunked(2)
             itemsIndexed(rows) { idx, rowItems ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowItems.forEachIndexed { colIdx, item ->
@@ -707,23 +671,326 @@ private fun CategoryTabContent(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             domains.forEach { d ->
                 val active = d == selectedDomain
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { onSelectDomain(d) }
-                ) {
-                    Text(
-                        d,
-                        color = if (active) JdbTextPrimary else JdbTextSecondary,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                    )
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onSelectDomain(d) }) {
+                    Text(d, color = if (active) JdbTextPrimary else JdbTextSecondary, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                     if (active) {
                         Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.size(width = 18.dp, height = 2.dp).background(
+                        Box(modifier = Modifier.size(width = 18.dp, height = 2.dp).background(JdbBlue))
+                    }
+                }
+            }
+        }
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+            val rows = codes.chunked(2)
+            items(rows) { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowItems.forEach { item ->
+                        MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
+                    }
+                    if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        BottomActionStrip(
+            leftText = "篩選",
+            rightText = if (sortDesc) "發布日期倒序↑↓" else "發布日期正序↑↓",
+            onLeftClick = onOpenFilter,
+            onRightClick = onToggleSort
+        )
+    }
+}
+
+@Composable
+private fun ActorTabContent(
+    domains: List<String>,
+    selectedDomain: String,
+    onSelectDomain: (String) -> Unit,
+    actresses: List<ActressEntity>,
+    onReset: () -> Unit,
+    onActorClick: (ActressEntity) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            domains.forEach { d ->
+                val active = d == selectedDomain
+                Text(d, color = if (active) JdbTextPrimary else JdbTextSecondary, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.clickable { onSelectDomain(d) })
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(actresses, key = { "${it.id}_${it.name}" }) { actor ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onActorClick(actor) }) {
+                    AsyncImage(
+                        model = actor.avatarUrl.ifBlank { null },
+                        contentDescription = actor.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(JdbSurface)
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(actor.name, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        BottomActionStrip(leftText = "篩選", rightText = "重置", onLeftClick = onReset, onRightClick = onReset)
+    }
+}
+
+@Composable
+private fun MineTabContent(
+    actressesCount: Int,
+    codesCount: Int,
+    favoritesCount: Int,
+    historyCount: Int,
+    statsUrl: String,
+    lastSyncedAt: String,
+    statusMessage: String,
+    mineNotice: String,
+    onSyncOnline: (String) -> Unit,
+    onImportJson: () -> Unit,
+    onExportJson: () -> Unit,
+    onItemAction: (String) -> Unit
+) {
+    var editableUrl by rememberSaveable(statsUrl) { mutableStateOf(statsUrl) }
+    val menuItems = listOf(
+        "通知" to Icons.Outlined.Notifications,
+        "離線下載" to Icons.Outlined.Download,
+        "我的關注" to Icons.Outlined.Visibility,
+        "我的收藏" to Icons.Outlined.FavoriteBorder,
+        "我的清單" to Icons.Outlined.PlaylistAddCheck,
+        "提交的磁鏈" to Icons.Outlined.Link,
+        "近期瀏覽" to Icons.Outlined.History,
+        "設置" to Icons.Outlined.Settings,
+        "幫助" to Icons.Outlined.HelpOutline,
+        "關於" to Icons.Outlined.Info
+    )
+
+    LazyColumn(modifier = Modifier.fillMaxSize().background(JdbSurface), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(modifier = Modifier.fillMaxWidth().background(JdbBg).padding(16.dp)) {
+                Text("本地庫用戶", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JdbTextPrimary)
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    StatCell("$favoritesCount", "我想看的")
+                    StatCell("$historyCount", "我看過的")
+                    StatCell("$codesCount", "本地番號")
+                    StatCell("$actressesCount", "本地演員")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        items(menuItems) { (label, icon) ->
+            Row(
+                modifier = Modifier.fillMaxWidth().background(JdbBg).clickable { onItemAction(label) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, contentDescription = label, tint = JdbTextSecondary, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(label, modifier = Modifier.weight(1f), fontSize = 14.sp, color = JdbTextPrimary)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = JdbTextSecondary)
+            }
+            HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+        }
+
+        item {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = editableUrl,
+                    onValueChange = { editableUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("stats.json 同步地址") },
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onSyncOnline(editableUrl.trim()) },
+                        colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
+                    ) { Text("同步在線庫") }
+                    OutlinedButton(onClick = onImportJson) { Text("匯入") }
+                    OutlinedButton(onClick = onExportJson) { Text("匯出") }
+                }
+                if (lastSyncedAt.isNotBlank()) Text("上次同步：$lastSyncedAt", fontSize = 12.sp, color = JdbTextSecondary)
+                if (statusMessage.isNotBlank()) Text(statusMessage, fontSize = 12.sp, color = JdbTextSecondary)
+                if (mineNotice.isNotBlank()) Text(mineNotice, fontSize = 12.sp, color = JdbBlue)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieTwoColCard(
+    item: VideoCodeEntity,
+    rankNumber: Int?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(6.dp)).background(JdbSurface)
+        ) {
+            AsyncImage(
+                model = item.coverUrl.ifBlank { null },
+                contentDescription = item.code,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (rankNumber != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (rankNumber <= 3) JdbBadgeRed else Color(0xCC000000))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) { Text("$rankNumber", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(JdbBadgeOrange)
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) { Text("可播放", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(item.title.ifBlank { item.code }, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.code, fontSize = 11.sp, color = JdbBlue, fontWeight = FontWeight.SemiBold)
+        Text(item.actressName.ifBlank { "含磁鏈" }, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun BottomActionStrip(
+    leftText: String,
+    rightText: String?,
+    onLeftClick: () -> Unit,
+    onRightClick: () -> Unit
+) {
+    HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth().background(JdbBg).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(leftText, color = JdbTextPrimary, fontWeight = FontWeight.Medium, modifier = Modifier.clickable(onClick = onLeftClick))
+        if (rightText != null) {
+            Text(rightText, color = JdbBlue, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onRightClick))
+        }
+    }
+}
+
+@Composable
+private fun StatCell(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JdbTextPrimary)
+        Text(label, fontSize = 11.sp, color = JdbTextSecondary)
+    }
+}
+
+@Composable
+private fun AdvancedFilterDialog(
+    state: AdvancedFilterState,
+    onDismiss: () -> Unit,
+    onReset: () -> Unit,
+    onApply: (AdvancedFilterState) -> Unit
+) {
+    var draft by remember(state) { mutableStateOf(state) }
+    val condList = listOf("可播放", "含磁鏈", "字幕", "單體")
+    val catList = listOf("巨乳", "素人", "人妻", "制服", "中出")
+
+    AlertDialog(
+        containerColor = JdbBg,
+        onDismissRequest = onDismiss,
+        title = {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("進階檢索", fontWeight = FontWeight.Bold)
+                Text("重置", color = JdbTextSecondary, fontSize = 14.sp, modifier = Modifier.clickable {
+                    draft = AdvancedFilterState()
+                    onReset()
+                })
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = if (draft.actorFilter == "不限") "" else draft.actorFilter,
+                    onValueChange = { draft = draft.copy(actorFilter = it.ifBlank { "不限" }) },
+                    label = { Text("演員關鍵字") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = if (draft.studioFilter == "不限") "" else draft.studioFilter,
+                    onValueChange = { draft = draft.copy(studioFilter = it.ifBlank { "不限" }) },
+                    label = { Text("片商 / 關鍵字") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    condList.forEach { c ->
+                        val sel = c in draft.selectedConditions
+                        FilterChip(
+                            selected = sel,
+                            onClick = {
+                                val next = if (sel) draft.selectedConditions - c else draft.selectedConditions + c
+                                draft = draft.copy(selectedConditions = next)
+                            },
+                            label = { Text(c, fontSize = 12.sp) }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    catList.forEach { c ->
+                        val sel = c in draft.selectedCategories
+                        FilterChip(
+                            selected = sel,
+                            onClick = {
+                                val next = if (sel) draft.selectedCategories - c else draft.selectedCategories + c
+                                draft = draft.copy(selectedCategories = next)
+                            },
+                            label = { Text(c, fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White),
+                onClick = { onApply(draft) }
+            ) { Text("搜尋") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = JdbTextSecondary) }
+        }
+    )
+}
+
+private fun VideoCodeEntity.toDetailItem(): DetailItem {
+    val noDash = code.replace("-", "")
+    return DetailItem(
+        code = code,
+        title = title.ifBlank { code },
+        subtitle = "演員：${actressName.ifBlank { "未知" }}",
+        imageUrl = coverUrl,
+        pageUrl = detailUrl.ifBlank { sourceSite },
+        copyText = if (noDash != code) "$code|$noDash" else code
+    )
+}
