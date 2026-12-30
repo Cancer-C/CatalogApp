@@ -23,11 +23,12 @@ data class SearchTemplateConfig(
     val avatarKey: String = "avatar"
 ) {
     companion object {
-        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}&type=&parent=ce"
+        const val DEFAULT_SEARCH_TEMPLATE = "https://www.javbus.com/search/{query}"
         val DEFAULT_MIRRORS = listOf(
+            "https://www.javbus.com/search/{query}",
+            "https://www.javbus.com/searchstar/{query}",
             "https://javdb.com/search?q={query}&f=all",
-            "https://www.javbus.com/search/{query}&type=&parent=ce",
-            "https://www.javbus.com/uncensored/search/{query}&type=&parent=uc"
+            "https://www.javbus.com/uncensored/search/{query}"
         )
     }
 }
@@ -167,17 +168,49 @@ class OnlineSearchClient(private val context: Context) {
     private val prefs = context.getSharedPreferences("search_template_prefs", Context.MODE_PRIVATE)
     private val cachePrefs = context.getSharedPreferences("search_cache_prefs", Context.MODE_PRIVATE)
 
+    private val simpToTradMap = mapOf(
+        '桥' to '橋', '泽' to '澤', '亚' to '亞', '纱' to '紗', '樱' to '櫻',
+        '爱' to '愛', '梦' to '夢', '铃' to '鈴', '枫' to '楓', '优' to '優',
+        '绫' to '綾', '丽' to '麗', '华' to '華', '结' to '結', '绘' to '繪',
+        '凛' to '凜', '叶' to '葉', '实' to '實', '遥' to '遙', '苍' to '蒼',
+        '兰' to '蘭', '莲' to '蓮', '阳' to '陽', '圣' to '聖', '东' to '東',
+        '条' to '條', '长' to '長', '濑' to '瀨', '咏' to '詠', '绮' to '綺',
+        '罗' to '羅', '凉' to '涼', '岛' to '島', '斋' to '齋', '宫' to '宮',
+        '绪' to '緒', '穗' to '穗', '玲' to '玲', '雏' to '雛', '凪' to '凪',
+        '滨' to '濱', '边' to '邊', '铃' to '鈴', '园' to '園', '咲' to '咲',
+        '铃' to '鈴', '广' to '廣', '冈' to '岡', '川' to '川', '筱' to '篠',
+        '篠' to '篠', '冢' to '塚', '户' to '戶', '樱' to '櫻', '桃' to '桃',
+        '诗' to '詩', '织' to '織', '弥' to '彌', '铃' to '鈴', '鹤' to '鶴',
+        '鸟' to '鳥', '马' to '馬', '龙' to '龍', '凤' to '鳳', '飞' to '飛',
+        '云' to '雲', '风' to '風', '雪' to '雪', '晴' to '晴', '蓝' to '藍',
+        '红' to '紅', '绿' to '綠', '黑' to '黑', '白' to '白', '浅' to '淺',
+        '深' to '深', '高' to '高', '远' to '遠', '近' to '近', '新' to '新'
+    )
+
+    private fun toTraditionalVariants(query: String): List<String> {
+        val converted = buildString {
+            for (ch in query) append(simpToTradMap[ch] ?: ch)
+        }
+        return listOf(converted, query).distinct()
+    }
+
+    private fun sanitizeTemplate(tpl: String): String {
+        return tpl.trim()
+            .replace("&type=&parent=ce", "")
+            .replace("&type=&parent=uc", "")
+    }
+
     fun loadTemplate(): SearchTemplateConfig {
-        val saved = prefs.getString("endpoint_template", "").orEmpty().trim()
+        val saved = sanitizeTemplate(prefs.getString("endpoint_template", "").orEmpty())
         val mirrorsRaw = prefs.getString("mirror_templates", "").orEmpty().trim()
         val mirrors = if (mirrorsRaw.isBlank()) {
             SearchTemplateConfig.DEFAULT_MIRRORS
         } else {
-            mirrorsRaw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            mirrorsRaw.lines().map { sanitizeTemplate(it) }.filter { it.isNotEmpty() }.distinct()
         }
         return SearchTemplateConfig(
             endpointTemplate = saved.ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE },
-            mirrorTemplates = mirrors,
+            mirrorTemplates = mirrors.ifEmpty { SearchTemplateConfig.DEFAULT_MIRRORS },
             headersJson = prefs.getString("headers_json", "").orEmpty(),
             titleKey = prefs.getString("title_key", "title").orEmpty().ifBlank { "title" },
             urlKey = prefs.getString("url_key", "url").orEmpty().ifBlank { "url" },
@@ -186,10 +219,11 @@ class OnlineSearchClient(private val context: Context) {
     }
 
     fun saveTemplate(config: SearchTemplateConfig) {
-        val normalized = config.endpointTemplate.trim().ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
+        val normalized = sanitizeTemplate(config.endpointTemplate).ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
+        val cleanMirrors = config.mirrorTemplates.map { sanitizeTemplate(it) }.filter { it.isNotEmpty() }.distinct()
         prefs.edit()
             .putString("endpoint_template", normalized)
-            .putString("mirror_templates", config.mirrorTemplates.joinToString("\n"))
+            .putString("mirror_templates", cleanMirrors.joinToString("\n"))
             .putString("headers_json", config.headersJson.trim())
             .putString("title_key", config.titleKey.trim().ifBlank { "title" })
             .putString("url_key", config.urlKey.trim().ifBlank { "url" })
@@ -232,7 +266,7 @@ class OnlineSearchClient(private val context: Context) {
     }
 
     /**
-     * 后台一键检索并解析番号 + 封面，直接返回可入库的 FetchResult
+     * 后台一键检索并解析番号 + 封面（自动简繁双搜）
      */
     suspend fun quickSearchAndFetch(
         query: String,
@@ -243,56 +277,60 @@ class OnlineSearchClient(private val context: Context) {
             require(trimmed.isNotEmpty()) { "请输入女优或番号" }
 
             val templates = buildList {
-                val primary = config.endpointTemplate.trim()
+                val primary = sanitizeTemplate(config.endpointTemplate)
                 if (primary.isNotBlank()) add(primary)
-                addAll(config.mirrorTemplates)
+                addAll(config.mirrorTemplates.map { sanitizeTemplate(it) })
                 addAll(SearchTemplateConfig.DEFAULT_MIRRORS)
             }.distinct().filter { it.contains("{query}") }
 
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val variants = toTraditionalVariants(trimmed)
             val cookie = extractCookieFromHeaders(config.headersJson)
             val errors = mutableListOf<String>()
-
             val merged = linkedMapOf<String, VideoCodeEntity>()
-            coroutineScope {
-                val jobs = templates.map { tpl ->
-                    async {
-                        val targetUrl = tpl.replace("{query}", encoded)
-                        tpl to runCatching {
-                            val html = JavBusFetcher.fetchHtml(targetUrl, cookie, connectMs = 8_000, readMs = 12_000)
-                            val directMovies = JavBusFetcher.parseMoviesFromHtml(html, targetUrl, trimmed)
-                            if (directMovies.isNotEmpty()) {
-                                directMovies
-                            } else {
-                                val starUrl = JavBusFetcher.extractFirstStarUrl(html, targetUrl)
-                                if (starUrl.isNotBlank()) {
-                                    val starHtml = JavBusFetcher.fetchHtml(starUrl, cookie, connectMs = 8_000, readMs = 12_000)
-                                    JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, trimmed)
+
+            for (variant in variants) {
+                if (merged.isNotEmpty()) break
+                val encoded = URLEncoder.encode(variant, "UTF-8")
+                coroutineScope {
+                    val jobs = templates.map { tpl ->
+                        async {
+                            val targetUrl = tpl.replace("{query}", encoded)
+                            tpl to runCatching {
+                                val html = JavBusFetcher.fetchHtml(targetUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                                val directMovies = JavBusFetcher.parseMoviesFromHtml(html, targetUrl, trimmed)
+                                if (directMovies.isNotEmpty()) {
+                                    directMovies
                                 } else {
-                                    emptyList()
+                                    val starUrl = JavBusFetcher.extractFirstStarUrl(html, targetUrl)
+                                    if (starUrl.isNotBlank()) {
+                                        val starHtml = JavBusFetcher.fetchHtml(starUrl, cookie, connectMs = 8_000, readMs = 12_000)
+                                        JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, trimmed)
+                                    } else {
+                                        emptyList()
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                val results = withTimeoutOrNull(18_000) { jobs.awaitAll() }.orEmpty()
-                jobs.forEach { if (it.isActive) it.cancel() }
+                    val results = withTimeoutOrNull(18_000) { jobs.awaitAll() }.orEmpty()
+                    jobs.forEach { if (it.isActive) it.cancel() }
 
-                for ((tpl, res) in results) {
-                    res.onSuccess { list ->
-                        list.forEach { item ->
-                            if (!merged.containsKey(item.code)) {
-                                merged[item.code] = item
+                    for ((tpl, res) in results) {
+                        res.onSuccess { list ->
+                            list.forEach { item ->
+                                if (!merged.containsKey(item.code)) {
+                                    merged[item.code] = item
+                                }
                             }
+                        }.onFailure { err ->
+                            errors += "${URL(tplHostSafe(tpl)).host}: ${err.message}"
                         }
-                    }.onFailure { err ->
-                        errors += "${URL(tplHostSafe(tpl)).host}:${err.message}"
                     }
                 }
             }
 
             if (merged.isEmpty()) {
-                val reason = errors.firstOrNull() ?: "请求超时或被站点拦截"
+                val reason = errors.distinct().take(2).joinToString(" | ").ifBlank { "未匹配到记录，可尝试输入繁体/日文名或番号" }
                 error("未抓到「$trimmed」的相关番号（$reason）")
             }
 
@@ -319,21 +357,22 @@ class OnlineSearchClient(private val context: Context) {
             require(trimmedQuery.isNotEmpty()) { "请输入检索词" }
 
             val templates = buildList {
-                val primary = config.endpointTemplate.trim()
+                val primary = sanitizeTemplate(config.endpointTemplate)
                 if (primary.isNotBlank()) add(primary)
-                addAll(config.mirrorTemplates)
+                addAll(config.mirrorTemplates.map { sanitizeTemplate(it) })
             }.distinct().filter { it.contains("{query}") }
 
             require(templates.isNotEmpty()) { "搜索地址必须包含 {query} 占位符" }
 
-            val encoded = URLEncoder.encode(trimmedQuery, "UTF-8")
+            val searchWord = toTraditionalVariants(trimmedQuery).first()
+            val encoded = URLEncoder.encode(searchWord, "UTF-8")
             val errors = mutableListOf<String>()
 
             val winner = coroutineScope {
                 val jobs = templates.map { tpl ->
                     async {
                         val targetUrl = tpl.replace("{query}", encoded)
-                        tpl to runCatching { requestCandidates(targetUrl, trimmedQuery, config) }
+                        tpl to runCatching { requestCandidates(targetUrl, searchWord, config) }
                     }
                 }
                 val results = withTimeoutOrNull(14_000) { jobs.awaitAll() }.orEmpty()
@@ -344,7 +383,7 @@ class OnlineSearchClient(private val context: Context) {
                     res.onSuccess { list ->
                         if (list.isNotEmpty() && best == null) best = list
                     }.onFailure { err ->
-                        errors += "${URL(tplHostSafe(tpl)).host}:${err.message}"
+                        errors += "${URL(tplHostSafe(tpl)).host}: ${err.message}"
                     }
                 }
                 best
@@ -358,7 +397,7 @@ class OnlineSearchClient(private val context: Context) {
                 if (cached.isNotEmpty()) {
                     cached
                 } else {
-                    error(errors.firstOrNull() ?: "检索超时，请检查节点或镜像源")
+                    error(errors.distinct().take(2).joinToString(" | ").ifBlank { "检索超时，请检查节点或镜像源" })
                 }
             }
         }
