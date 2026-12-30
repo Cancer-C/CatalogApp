@@ -31,7 +31,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private fun encodeBoardsCache(boards: Map<String, List<VideoCodeEntity>>): String {
+private typealias BoardMap = Map<String, List<VideoCodeEntity>>
+
+private fun encodeBoardsCache(boards: BoardMap): String {
     val root = JSONObject()
     boards.forEach { (key, list) ->
         val arr = JSONArray()
@@ -52,7 +54,7 @@ private fun encodeBoardsCache(boards: Map<String, List<VideoCodeEntity>>): Strin
     return root.toString()
 }
 
-private fun decodeBoardsCache(raw: String): Map<String, List<VideoCodeEntity>> {
+private fun decodeBoardsCache(raw: String): BoardMap {
     if (raw.isBlank()) return emptyMap()
     return runCatching {
         val root = JSONObject(raw)
@@ -102,9 +104,8 @@ class MainActivity : ComponentActivity() {
                 var statusMessage by rememberSaveable { mutableStateOf("") }
 
                 val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
-                var rankingsByKey by remember {
-                    mutableStateOf>>(emptyMap())
-                }
+                val emptyBoards: BoardMap = emptyMap()
+                var rankingsByKey by remember { mutableStateOf(emptyBoards) }
                 var rankingsUpdatedAt by rememberSaveable { mutableStateOf("") }
                 val rankingsUrl = "https://cancer-c.github.io/CatalogApp/rankings.json"
 
