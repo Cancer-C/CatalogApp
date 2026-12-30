@@ -24,11 +24,63 @@ import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.ui.CatalogScreen
 import com.example.avcatalog.ui.FetchStarDialog
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+private fun encodeBoardsCache(boards: Map<String, List<VideoCodeEntity>>): String {
+    val root = JSONObject()
+    boards.forEach { (key, list) ->
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("code", item.code)
+                    .put("actressName", item.actressName)
+                    .put("category", item.category)
+                    .put("title", item.title)
+                    .put("coverUrl", item.coverUrl)
+                    .put("detailUrl", item.detailUrl)
+                    .put("sourceSite", item.sourceSite)
+            )
+        }
+        root.put(key, arr)
+    }
+    return root.toString()
+}
+
+private fun decodeBoardsCache(raw: String): Map<String, List<VideoCodeEntity>> {
+    if (raw.isBlank()) return emptyMap()
+    return runCatching {
+        val root = JSONObject(raw)
+        val result = linkedMapOf<String, List<VideoCodeEntity>>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val arr = root.optJSONArray(key) ?: continue
+            val list = mutableListOf<VideoCodeEntity>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val code = obj.optString("code", "").trim()
+                if (code.isEmpty()) continue
+                list += VideoCodeEntity(
+                    code = code,
+                    actressName = obj.optString("actressName", ""),
+                    category = obj.optString("category", ""),
+                    title = obj.optString("title", ""),
+                    coverUrl = obj.optString("coverUrl", ""),
+                    detailUrl = obj.optString("detailUrl", ""),
+                    sourceSite = obj.optString("sourceSite", "")
+                )
+            }
+            result[key] = list
+        }
+        result
+    }.getOrDefault(emptyMap())
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,11 +111,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     val cachedBoardsJson = rankPrefs.getString("rankings_boards_json", "").orEmpty()
                     if (cachedBoardsJson.isNotBlank()) {
-                        runCatching {
-                            val type = object : TypeToken>>() {}.type
-                            val parsed: Map<String, List<VideoCodeEntity>>? = gson.fromJson(cachedBoardsJson, type)
-                            if (parsed != null) rankingsByKey = parsed
-                        }
+                        rankingsByKey = decodeBoardsCache(cachedBoardsJson)
                     }
                     rankingsUpdatedAt = rankPrefs.getString("rankings_updated_at", "").orEmpty()
 
@@ -74,7 +122,7 @@ class MainActivity : ComponentActivity() {
                             rankingsByKey = payload.boards
                             rankingsUpdatedAt = payload.updatedAt
                             rankPrefs.edit()
-                                .putString("rankings_boards_json", gson.toJson(payload.boards))
+                                .putString("rankings_boards_json", encodeBoardsCache(payload.boards))
                                 .putString("rankings_updated_at", payload.updatedAt)
                                 .apply()
                         }
@@ -155,7 +203,7 @@ class MainActivity : ComponentActivity() {
                                     rankingsByKey = rankResult.boards
                                     rankingsUpdatedAt = rankResult.updatedAt
                                     rankPrefs.edit()
-                                        .putString("rankings_boards_json", gson.toJson(rankResult.boards))
+                                        .putString("rankings_boards_json", encodeBoardsCache(rankResult.boards))
                                         .putString("rankings_updated_at", rankResult.updatedAt)
                                         .apply()
                                 }
