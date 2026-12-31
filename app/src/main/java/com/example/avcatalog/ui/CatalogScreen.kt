@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,8 +39,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -43,8 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
@@ -805,6 +818,7 @@ private fun MovieDetailImageGallery(
     val safeCount = images.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { safeCount })
     val thumbListState = rememberLazyListState()
+    var fullscreenStartIndex by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(pagerState.currentPage, images.size) {
         if (images.size > 1 && pagerState.currentPage in images.indices) {
@@ -847,7 +861,9 @@ private fun MovieDetailImageGallery(
                         onError = {
                             if (fallbackStage < 2) fallbackStage++
                         },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { fullscreenStartIndex = page.coerceIn(0, images.lastIndex) }
                     )
                 }
             }
@@ -920,6 +936,26 @@ private fun MovieDetailImageGallery(
                 ) {
                     Text("${curIdx + 1} / ${images.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x8A000000))
+                        .clickable { fullscreenStartIndex = curIdx }
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = "全屏查看",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text("全屏", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
             }
 
             if (isLoading) {
@@ -981,6 +1017,347 @@ private fun MovieDetailImageGallery(
             }
         } else if (!isLoading) {
             Text("暫無更多劇情截圖", color = JdbTextSecondary, fontSize = 11.sp)
+        }
+    }
+
+    val activeStart = fullscreenStartIndex
+    if (activeStart != null && images.isNotEmpty()) {
+        FullscreenImageGalleryDialog(
+            images = images,
+            initialPage = activeStart.coerceIn(0, images.lastIndex),
+            title = title,
+            onDismiss = { finalPage ->
+                fullscreenStartIndex = null
+                if (finalPage in images.indices) {
+                    scope.launch { pagerState.scrollToPage(finalPage) }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FullscreenImageGalleryDialog(
+    images: List<MoviePreviewImage>,
+    initialPage: Int,
+    title: String,
+    onDismiss: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val safeCount = images.size.coerceAtLeast(1)
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, safeCount - 1),
+        pageCount = { safeCount }
+    )
+    val thumbState = rememberLazyListState()
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var showOverlay by remember { mutableStateOf(true) }
+
+    LaunchedEffect(pagerState.currentPage, images.size) {
+        scale = 1f
+        offset = Offset.Zero
+        if (images.size > 1 && pagerState.currentPage in images.indices) {
+            thumbState.animateScrollToItem(pagerState.currentPage)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { onDismiss(pagerState.currentPage) },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = scale <= 1.02f,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val imgItem = images.getOrNull(page) ?: return@HorizontalPager
+                var fallbackStage by remember(imgItem.fullUrl) { mutableIntStateOf(0) }
+                val candidateUrl = when (fallbackStage) {
+                    0 -> imgItem.fullUrl
+                    1 -> imgItem.thumbUrl.ifBlank {
+                        JavBusFetcher.proxifyCoverUrl(imgItem.fullUrl, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+                    }
+                    else -> JavBusFetcher.proxifyCoverUrl(imgItem.fullUrl, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { containerSize = it }
+                        .pointerInput(page) {
+                            detectTapGestures(
+                                onTap = { showOverlay = !showOverlay },
+                                onDoubleTap = {
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                        offset = Offset.Zero
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(page) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2 || scale > 1.02f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                        val nextOffset = if (nextScale <= 1.02f) {
+                                            Offset.Zero
+                                        } else {
+                                            val maxX = (containerSize.width * (nextScale - 1f)) / 2f
+                                            val maxY = (containerSize.height * (nextScale - 1f)) / 2f
+                                            Offset(
+                                                x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                            )
+                                        }
+                                        scale = nextScale
+                                        offset = nextOffset
+                                        event.changes.forEach { change ->
+                                            if (change.positionChanged()) change.consume()
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(candidateUrl)
+                            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                            .addHeader("Referer", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/")
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = if (imgItem.isCover) title else "$title 全屏劇照 $page",
+                        contentScale = ContentScale.Fit,
+                        onError = {
+                            if (fallbackStage < 2) fallbackStage++
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (page == pagerState.currentPage) {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                            }
+                    )
+                }
+            }
+
+            if (showOverlay) {
+                val curIdx = pagerState.currentPage.coerceIn(0, images.lastIndex)
+                val badgeLabel = if (images[curIdx].isCover) "封面" else "劇照"
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color(0x88000000))
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x55FFFFFF))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(badgeLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Text(
+                            text = "${curIdx + 1} / ${images.size}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (scale > 1.05f) {
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.1fx", scale),
+                                color = Color(0xFF90CAF9),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x55FFFFFF))
+                                .clickable {
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                        offset = Offset.Zero
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (scale > 1.05f) Icons.Default.ZoomOut else Icons.Default.ZoomIn,
+                                contentDescription = if (scale > 1.05f) "還原大小" else "放大查看",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x55FFFFFF))
+                                .clickable { onDismiss(pagerState.currentPage) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "關閉全屏",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (images.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 10.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x88000000))
+                            .clickable {
+                                scale = 1f
+                                offset = Offset.Zero
+                                val prev = if (pagerState.currentPage > 0) pagerState.currentPage - 1 else images.lastIndex
+                                scope.launch { pagerState.animateScrollToPage(prev) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "上一張",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 10.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x88000000))
+                            .clickable {
+                                scale = 1f
+                                offset = Offset.Zero
+                                val next = (pagerState.currentPage + 1) % images.size
+                                scope.launch { pagerState.animateScrollToPage(next) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "下一張",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color(0x88000000))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "雙指縮放 · 雙擊放大 · 左右滑動切換",
+                        color = Color(0xCCFFFFFF),
+                        fontSize = 11.sp
+                    )
+                    if (images.size > 1) {
+                        LazyRow(
+                            state = thumbState,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            itemsIndexed(images) { idx, imgItem ->
+                                val selected = idx == pagerState.currentPage
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 62.dp, height = 42.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0xFF222222))
+                                        .border(
+                                            width = if (selected) 2.dp else 0.5.dp,
+                                            color = if (selected) JdbBlue else Color(0x66FFFFFF),
+                                            shape = RoundedCornerShape(5.dp)
+                                        )
+                                        .clickable {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                            scope.launch { pagerState.animateScrollToPage(idx) }
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(imgItem.thumbUrl.ifBlank { imgItem.fullUrl })
+                                            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                            .addHeader("Referer", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/")
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "全屏縮圖 ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
