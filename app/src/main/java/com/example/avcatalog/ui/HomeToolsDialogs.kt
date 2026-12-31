@@ -1,7 +1,13 @@
 package com.example.avcatalog.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -9,6 +15,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -337,8 +347,36 @@ fun MagnetSearchDialog(
     onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+
+    var fullscreenView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    fun setSystemBarsHidden(hidden: Boolean) {
+        val win = activity?.window ?: return
+        runCatching {
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (hidden) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    fun exitVideoFullscreen() {
+        val cb = fullscreenCallback
+        fullscreenView = null
+        fullscreenCallback = null
+        runCatching { cb?.onCustomViewHidden() }
+        setSystemBarsHidden(false)
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
 
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var codeInput by remember(initialCode) { mutableStateOf(initialCode.trim().uppercase()) }
@@ -934,6 +972,22 @@ fun MagnetSearchDialog(
                                             view?.evaluateJavascript(cleanPlayerJs, null)
                                         }
                                     }
+
+                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                        if (view == null) return
+                                        if (fullscreenView != null) {
+                                            runCatching { callback?.onCustomViewHidden() }
+                                            return
+                                        }
+                                        fullscreenView = view
+                                        fullscreenCallback = callback
+                                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        setSystemBarsHidden(true)
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        exitVideoFullscreen()
+                                    }
                                 }
                                 tag = currentWatchUrl
                                 watchWebViewRef = this
@@ -952,6 +1006,52 @@ fun MagnetSearchDialog(
             }
         }
     }
+
+    val activeFullscreenView = fullscreenView
+    if (activeFullscreenView != null) {
+        DisposableEffect(activeFullscreenView) {
+            onDispose {
+                setSystemBarsHidden(false)
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        Dialog(
+            onDismissRequest = { exitVideoFullscreen() },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            (activeFullscreenView.parent as? ViewGroup)?.removeView(activeFullscreenView)
+                            addView(
+                                activeFullscreenView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @SuppressLint("SetJavaScriptEnabled")
