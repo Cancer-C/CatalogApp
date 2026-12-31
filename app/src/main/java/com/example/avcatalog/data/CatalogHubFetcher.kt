@@ -84,7 +84,7 @@ object CatalogHubFetcher {
             val seen = HashSet<String>()
             for (i in 0 until actArr.length()) {
                 val obj = actArr.optJSONObject(i) ?: continue
-                val name = obj.optString("name").trim()
+                val name = JavBusFetcher.cleanActressName(obj.optString("name"))
                 if (name.isEmpty()) continue
                 val key = ScriptConverter.foldForMatch(name)
                 if (!seen.add(key)) continue
@@ -289,7 +289,7 @@ object CatalogHubFetcher {
         val map = linkedMapOf<String, ActressEntity>()
         fun ingest(list: List<ActressEntity>) {
             for (actor in list) {
-                val cleanName = actor.name.trim()
+                val cleanName = JavBusFetcher.cleanActressName(actor.name)
                 if (cleanName.isEmpty()) continue
                 val key = ScriptConverter.foldForMatch(cleanName)
                 val prev = map[key]

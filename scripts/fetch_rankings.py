@@ -203,6 +203,19 @@ def parse_javbus_movies(html: str, base_url: str, category: str, limit: int = 30
     return items
 
 
+ACTRESS_BADGE_RE = re.compile(
+    r"(?:\s+(?:有碼|無碼|有码|无码|歐美|欧美|高清|字幕|單體|单体|HD|SUB))+$",
+    re.I,
+)
+
+
+def clean_actress_name(raw: str) -> str:
+    collapsed = re.sub(r"\s+", " ", raw or "").strip()
+    if not collapsed:
+        return ""
+    return ACTRESS_BADGE_RE.sub("", collapsed).strip()
+
+
 def parse_javbus_stars(html: str, base_url: str, tags: str, limit: int = 40) -> list[dict]:
     if "error code: 1015" in html.lower() or "rate limited" in html.lower():
         return []
@@ -221,12 +234,13 @@ def parse_javbus_stars(html: str, base_url: str, tags: str, limit: int = 40) -> 
 
         img = a.select_one("img")
         name_el = a.select_one(".photo-info span")
-        name = (
-            (name_el.get_text(" ", strip=True) if name_el else "")
-            or ((img.get("title") or img.get("alt") or "") if img else "")
-            or a.get_text(" ", strip=True)
-        )
-        name = re.sub(r"\s+", " ", name).strip()
+        candidates = [
+            (img.get("title") if img else "") or "",
+            (img.get("alt") if img else "") or "",
+            (name_el.get_text(" ", strip=True) if name_el else ""),
+            a.get_text(" ", strip=True),
+        ]
+        name = next((clean_actress_name(c) for c in candidates if clean_actress_name(c)), "")
         if not name or name in seen:
             continue
         seen.add(name)

@@ -169,6 +169,17 @@ object JavBusFetcher {
         return html
     }
 
+    private val actressBadgeSuffixRegex = Regex(
+        """(?:\s+(?:有碼|無碼|有码|无码|歐美|欧美|高清|字幕|單體|单体|HD|SUB))+$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun cleanActressName(raw: String): String {
+        val collapsed = raw.replace(Regex("\\s+"), " ").trim()
+        if (collapsed.isEmpty()) return ""
+        return collapsed.replace(actressBadgeSuffixRegex, "").trim()
+    }
+
     fun extractCanonicalActressName(html: String, baseUrl: String): String {
         val doc = Jsoup.parse(html, baseUrl)
         val raw = listOf(
@@ -178,17 +189,18 @@ object JavBusFetcher {
             doc.selectFirst("h3")?.text().orEmpty()
         ).firstOrNull { it.isNotBlank() }.orEmpty().trim()
         if (raw.isNotBlank()) {
-            return raw.substringBefore(" - ").substringBefore("（").trim()
+            return cleanActressName(raw.substringBefore(" - ").substringBefore("（"))
         }
         val pageTitle = doc.title().trim()
         if (pageTitle.isNotBlank()) {
-            val cleaned = pageTitle
-                .substringBefore(" - JavBus")
-                .substringBefore(" - 影片")
-                .substringBefore(" - 女優")
-                .substringBefore(" - Actress")
-                .substringBefore(" | ")
-                .trim()
+            val cleaned = cleanActressName(
+                pageTitle
+                    .substringBefore(" - JavBus")
+                    .substringBefore(" - 影片")
+                    .substringBefore(" - 女優")
+                    .substringBefore(" - Actress")
+                    .substringBefore(" | ")
+            )
             if (cleaned.isNotBlank() && !cleaned.contains("JavBus", ignoreCase = true) && cleaned.length <= 30) {
                 return cleaned
             }
@@ -218,12 +230,12 @@ object JavBusFetcher {
             val avatarUrl = proxifyCoverUrl(rawAvatar, baseUrl)
 
             val name = listOf(
-                a.selectFirst(".photo-info span")?.text().orEmpty(),
                 img?.attr("title").orEmpty(),
                 img?.attr("alt").orEmpty(),
+                a.selectFirst(".photo-info span")?.text().orEmpty(),
                 a.attr("title"),
                 a.text()
-            ).firstOrNull { it.isNotBlank() }.orEmpty().replace(Regex("\\s+"), " ").trim()
+            ).map { cleanActressName(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
 
             results += ParsedStar(
                 name = name,

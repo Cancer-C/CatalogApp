@@ -284,42 +284,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                CatalogScreen(
-                    actresses = actresses,
-                    codes = codes,
-                    statsUrl = statsUrl,
-                    lastSyncedAt = lastSyncedAt,
-                    statusMessage = statusMessage,
-                    onSyncOnline = syncStatsFromUrl,
-                    onOpenFetch = {
-                        showFetchDialog = !showFetchDialog
-                        syncStatsFromUrl(statsUrl)
-                    },
-                    onImportJson = {
-                        pendingImportCallback = { msg -> statusMessage = msg }
-                        importLauncher.launch("application/json")
-                    },
-                    onExportJson = {
-                        pendingExportJson = buildExportJson(actresses, codes)
-                        exportLauncher.launch("av_catalog_backup.json")
-                    },
-                    rankingsByKey = hubData.boards,
-                    rankingsUpdatedAt = hubData.updatedAt,
-                    categoryCodesByKey = hubData.categories,
-                    hubActresses = hubData.actresses,
-                    isLoadingHub = isLoadingHub,
-                    hubStatusNote = hubStatusNote,
-                    onRefreshRankBoard = refreshRankBoard,
-                    onRefreshCategory = refreshCategory,
-                    onRefreshActors = refreshActors,
-                    isSearching = isSearching,
-                    searchStatus = searchStatus,
-                    aliasVersion = aliasVersion,
-                    onQuickSearch = { query ->
+                val runQuickSearch: (String, String) -> Unit = { rawQuery, directStarUrl ->
+                    val query = JavBusFetcher.cleanActressName(rawQuery)
+                    if (query.isNotBlank()) {
                         scope.launch {
                             isSearching = true
                             searchStatus = "正在多語言多源檢索「$query」..."
-                            val bundle = searchClient.searchAll(query)
+                            val bundle = searchClient.searchAll(query, directStarUrl = directStarUrl)
                             aliasVersion++
 
                             val existingCodeMap = codes.associateBy { it.code.uppercase() }
@@ -359,7 +330,42 @@ class MainActivity : ComponentActivity() {
                             }
                             isSearching = false
                         }
+                    }
+                }
+
+                CatalogScreen(
+                    actresses = actresses,
+                    codes = codes,
+                    statsUrl = statsUrl,
+                    lastSyncedAt = lastSyncedAt,
+                    statusMessage = statusMessage,
+                    onSyncOnline = syncStatsFromUrl,
+                    onOpenFetch = {
+                        showFetchDialog = !showFetchDialog
+                        syncStatsFromUrl(statsUrl)
                     },
+                    onImportJson = {
+                        pendingImportCallback = { msg -> statusMessage = msg }
+                        importLauncher.launch("application/json")
+                    },
+                    onExportJson = {
+                        pendingExportJson = buildExportJson(actresses, codes)
+                        exportLauncher.launch("av_catalog_backup.json")
+                    },
+                    rankingsByKey = hubData.boards,
+                    rankingsUpdatedAt = hubData.updatedAt,
+                    categoryCodesByKey = hubData.categories,
+                    hubActresses = hubData.actresses,
+                    isLoadingHub = isLoadingHub,
+                    hubStatusNote = hubStatusNote,
+                    onRefreshRankBoard = refreshRankBoard,
+                    onRefreshCategory = refreshCategory,
+                    onRefreshActors = refreshActors,
+                    isSearching = isSearching,
+                    searchStatus = searchStatus,
+                    aliasVersion = aliasVersion,
+                    onQuickSearch = { q -> runQuickSearch(q, "") },
+                    onSearchActor = { name, starUrl -> runQuickSearch(name, starUrl) },
                     onDismissSearchStatus = { searchStatus = "" },
                     onMovieDateDiscovered = { code, releaseDate ->
                         val existing = codes.firstOrNull { it.code.equals(code, ignoreCase = true) }

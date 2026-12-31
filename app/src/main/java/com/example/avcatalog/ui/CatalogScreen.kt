@@ -126,6 +126,7 @@ fun CatalogScreen(
     searchStatus: String = "",
     aliasVersion: Int = 0,
     onQuickSearch: (String) -> Unit = {},
+    onSearchActor: (String, String) -> Unit = { name, _ -> onQuickSearch(name) },
     onDismissSearchStatus: () -> Unit = {},
     onMovieDateDiscovered: (code: String, releaseDate: String) -> Unit = { _, _ -> },
     newsArticles: List<NewsArticle> = emptyList(),
@@ -257,15 +258,16 @@ fun CatalogScreen(
     }
 
     val openActorMovies: (ActressEntity) -> Unit = { actor ->
-        val actorMatcher = nameResolver.buildLocalMatcher(actor.name)
-        val hasLocalMatches = codes.any { c ->
+        val cleanName = JavBusFetcher.cleanActressName(actor.name)
+        val actorMatcher = nameResolver.buildLocalMatcher(cleanName)
+        val localCount = codes.count { c ->
             actorMatcher(arrayOf(c.code, c.actressName, c.title, c.category))
         }
-        searchText = actor.name
+        searchText = cleanName
         selectedTab = 0
         homeSection = "全部"
-        if (!hasLocalMatches) {
-            onQuickSearch(actor.name)
+        if (localCount < 3) {
+            onSearchActor(cleanName, actor.sourceSite)
         }
     }
 
@@ -358,7 +360,13 @@ fun CatalogScreen(
                         val selected = selectedTab == idx
                         NavigationBarItem(
                             selected = selected,
-                            onClick = { selectedTab = idx },
+                            onClick = {
+                                if (idx in 1..3 && searchText.isNotBlank()) {
+                                    searchText = ""
+                                    if (!isSearching) onDismissSearchStatus()
+                                }
+                                selectedTab = idx
+                            },
                             icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(21.dp)) },
                             label = { Text(label, fontSize = 10.sp, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(
@@ -1128,7 +1136,11 @@ private fun HomeTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 val newsTitle = if (allNewsTotal > 0) "AV資訊 ($allNewsTotal)" else "AV資訊"
                 listOf(
                     "全部" to "佳片推薦 ($allCodesCount)",
@@ -1138,7 +1150,9 @@ private fun HomeTabContent(
                     val active = homeSection == key
                     Text(
                         text = title,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         color = if (active) JdbTextPrimary else JdbTextSecondary,
                         modifier = Modifier.clickable { onHomeSectionChange(key) }
@@ -1147,10 +1161,14 @@ private fun HomeTabContent(
             }
             if (homeSection != "AV資訊") {
                 Text(
-                    text = if (sortDesc) "更新時間倒序↓" else "更新時間正序↑",
+                    text = if (sortDesc) "倒序↓" else "正序↑",
                     color = JdbBlue,
                     fontSize = 12.sp,
-                    modifier = Modifier.clickable { onToggleSort() }
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .clickable { onToggleSort() }
                 )
             }
         }

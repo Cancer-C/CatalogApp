@@ -108,8 +108,11 @@ class OnlineSearchClient(private val context: Context) {
         list
     }
 
-    suspend fun searchAll(query: String): SearchBundle = withContext(Dispatchers.IO) {
-        val q = query.trim()
+    suspend fun searchAll(
+        query: String,
+        directStarUrl: String = ""
+    ): SearchBundle = withContext(Dispatchers.IO) {
+        val q = JavBusFetcher.cleanActressName(query)
         if (q.isEmpty()) return@withContext SearchBundle()
 
         val isCode = ScriptConverter.isJavCode(q)
@@ -150,6 +153,27 @@ class OnlineSearchClient(private val context: Context) {
             )
         }
 
+        // Phase 0: If caller already has a known star profile URL (e.g. from 演員 / 演員月榜), fetch it directly!
+        val trimmedDirect = directStarUrl.trim()
+        if (trimmedDirect.startsWith("http") && trimmedDirect.contains("/star/", ignoreCase = true)) {
+            val directFound = fetchStarPage(
+                star = ParsedStar(name = q, starUrl = trimmedDirect, avatarUrl = ""),
+                originalQuery = q,
+                searchTerm = q,
+                collectedCodes = collectedCodes,
+                collectedActresses = collectedActresses,
+                errors = errors
+            )
+            if (collectedCodes.isNotEmpty()) {
+                return@withContext SearchBundle(
+                    actresses = collectedActresses.values.toList(),
+                    codes = collectedCodes.values.toList(),
+                    errors = errors,
+                    resolvedName = directFound.ifBlank { q }
+                )
+            }
+        }
+
         // Non-code query: resolve Chinese / English / Japanese actress aliases (local dict + online Wikipedia/Wikidata)
         val resolved = resolver.resolveOnline(q)
         val jpCandidates = resolved.japaneseCandidates.distinct().take(4)
@@ -175,23 +199,28 @@ class OnlineSearchClient(private val context: Context) {
             }
         }
 
-        // Phase B: English star lookup on JavBus /en/searchstar/ (universal fallback for ALL English names!)
+        // Phase B: English star lookup (try /searchstar/ first as some proxies block /en/searchstar/)
         if (collectedCodes.isEmpty() && enCandidates.isNotEmpty()) {
             for (en in enCandidates) {
                 if (collectedCodes.isNotEmpty()) break
                 val encodedEn = URLEncoder.encode(en, "UTF-8")
-                val enStarSearchUrl = "$primaryOrigin/en/searchstar/$encodedEn"
-                val found = fetchAndFollowStar(
-                    searchUrl = enStarSearchUrl,
-                    originalQuery = q,
-                    searchTerm = en,
-                    collectedCodes = collectedCodes,
-                    collectedActresses = collectedActresses,
-                    errors = errors
-                )
-                if (found.isNotBlank()) {
-                    resolvedDisplayName = found
-                    break
+                for (enStarSearchUrl in listOf(
+                    "$primaryOrigin/searchstar/$encodedEn",
+                    "$primaryOrigin/en/searchstar/$encodedEn"
+                )) {
+                    if (collectedCodes.isNotEmpty()) break
+                    val found = fetchAndFollowStar(
+                        searchUrl = enStarSearchUrl,
+                        originalQuery = q,
+                        searchTerm = en,
+                        collectedCodes = collectedCodes,
+                        collectedActresses = collectedActresses,
+                        errors = errors
+                    )
+                    if (found.isNotBlank()) {
+                        resolvedDisplayName = found
+                        break
+                    }
                 }
             }
         }

@@ -790,7 +790,10 @@ class ActressNameEngine(
             exact.en.firstOrNull { ScriptConverter.foldForMatch(it) != selfFolded }?.let { extras += it }
         } else {
             dynamicGroups[selfFolded]?.forEach { alias ->
-                if (ScriptConverter.foldForMatch(alias) != selfFolded) extras += alias
+                val cleaned = JavBusFetcher.cleanActressName(alias)
+                if (cleaned.isNotBlank() && ScriptConverter.foldForMatch(cleaned) != selfFolded) {
+                    extras += cleaned
+                }
             }
         }
         return extras.take(3).joinToString(" / ")

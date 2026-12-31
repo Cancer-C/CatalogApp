@@ -287,5 +287,9 @@ class ActressNameResolverTest {
         val momo = merged.first { it.name == "桜空もも" }
         assertEquals("https://example.com/a1.jpg", momo.avatarUrl)
         assertTrue(momo.tags.contains("本地") && momo.tags.contains("推薦"))
+
+        assertEquals("メロディー・雛・マークス", JavBusFetcher.cleanActressName("メロディー・雛・マークス 有碼"))
+        assertEquals("ライリー・リード", JavBusFetcher.cleanActressName("ライリー・リード 無碼"))
+        assertEquals("白石真琴", JavBusFetcher.cleanActressName("白石真琴 有碼"))
     }
 }
