@@ -49,6 +49,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.ActressNameResolver
+import com.example.avcatalog.data.CatalogHubFetcher
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MoviePreviewGallery
 import com.example.avcatalog.data.MoviePreviewImage
@@ -114,6 +115,13 @@ fun CatalogScreen(
     onExportJson: () -> Unit,
     rankingsByKey: Map<String, List<VideoCodeEntity>> = emptyMap(),
     rankingsUpdatedAt: String = "",
+    categoryCodesByKey: Map<String, List<VideoCodeEntity>> = emptyMap(),
+    hubActresses: List<ActressEntity> = emptyList(),
+    isLoadingHub: Boolean = false,
+    hubStatusNote: String = "",
+    onRefreshRankBoard: (String, String) -> Unit = { _, _ -> },
+    onRefreshCategory: (String, String) -> Unit = { _, _ -> },
+    onRefreshActors: (String) -> Unit = {},
     isSearching: Boolean = false,
     searchStatus: String = "",
     aliasVersion: Int = 0,
@@ -145,12 +153,16 @@ fun CatalogScreen(
     var rankPeriod by rememberSaveable { mutableStateOf("日榜") }
 
     val categoryDomains = listOf("有碼", "無碼", "歐美", "FC2", "動漫")
+    val categoryGenreChips = listOf("全部", "字幕", "巨乳", "人妻", "素人", "制服", "VR", "中出")
     var categoryDomain by rememberSaveable { mutableStateOf("有碼") }
+    var categoryGenreChip by rememberSaveable { mutableStateOf("全部") }
     var showAdvancedSheet by remember { mutableStateOf(false) }
     var advFilter by remember { mutableStateOf(AdvancedFilterState()) }
 
     val actorDomains = listOf("推薦", "有碼(女)", "有碼(男)", "無碼", "歐美(女)")
     var actorDomain by rememberSaveable { mutableStateOf("推薦") }
+
+    val autoAttemptedKeys = remember { mutableStateMapOf<String, Boolean>() }
 
     val favorites = remember { mutableStateListOf<String>() }
     val watchHistory = remember { mutableStateListOf<String>() }
@@ -217,16 +229,43 @@ fun CatalogScreen(
         if (sortDesc || advFilter.sortBy == "發行日期") base.reversed() else base
     }
 
-    val filteredActresses = remember(actresses, searchText, aliasVersion, actorDomain) {
-        actresses.filter { item ->
+    val mergedActresses = remember(actresses, hubActresses) {
+        CatalogHubFetcher.mergeActressLists(actresses, hubActresses)
+    }
+
+    val filteredActresses = remember(mergedActresses, searchText, aliasVersion, actorDomain) {
+        val list = mergedActresses.filter { item ->
             val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
             val domOk = when (actorDomain) {
+                "推薦" -> true
+                "有碼(女)" -> item.tags.contains("有碼(女)") ||
+                    (!item.tags.contains("無碼") && !item.tags.contains("男優") && !item.tags.contains("歐美"))
+                "有碼(男)" -> item.tags.contains("男優") || item.tags.contains("有碼(男)")
                 "無碼" -> item.tags.contains("無碼")
-                "有碼(男)" -> item.tags.contains("男優")
                 "歐美(女)" -> item.tags.contains("歐美")
                 else -> true
             }
             qOk && domOk
+        }
+        if (actorDomain == "推薦") {
+            list.sortedByDescending {
+                (if (it.tags.contains("推薦")) 2 else 0) + (if (it.avatarUrl.isNotBlank()) 1 else 0)
+            }
+        } else {
+            list
+        }
+    }
+
+    val openActorMovies: (ActressEntity) -> Unit = { actor ->
+        val actorMatcher = nameResolver.buildLocalMatcher(actor.name)
+        val hasLocalMatches = codes.any { c ->
+            actorMatcher(arrayOf(c.code, c.actressName, c.title, c.category))
+        }
+        searchText = actor.name
+        selectedTab = 0
+        homeSection = "全部"
+        if (!hasLocalMatches) {
+            onQuickSearch(actor.name)
         }
     }
 
@@ -392,7 +431,50 @@ fun CatalogScreen(
 
                 1 -> {
                     val boardKey = "$rankDomain|$rankPeriod"
-                    val boardCodes = rankingsByKey[boardKey].orEmpty().ifEmpty { filteredCodes }
+                    val rawBoard = rankingsByKey[boardKey].orEmpty()
+                        .ifEmpty { rankingsByKey["$rankDomain|日榜"].orEmpty() }
+                        .ifEmpty { categoryCodesByKey[rankDomain].orEmpty() }
+                    val boardCodes = remember(rawBoard, filteredCodes, searchText, aliasVersion, advFilter) {
+                        val source = if (rawBoard.isNotEmpty()) rawBoard else filteredCodes
+                        source.filter { item ->
+                            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+                            val actorOk = advActorMatcher == null || advActorMatcher(arrayOf(item.actressName, item.title))
+                            val studioOk = advFilter.studioFilter == "不限" || item.title.contains(advFilter.studioFilter, ignoreCase = true)
+                            val catOk = advFilter.selectedCategories.isEmpty() ||
+                                advFilter.selectedCategories.any { item.category.contains(it) || item.title.contains(it) }
+                            qOk && actorOk && studioOk && catOk
+                        }
+                    }
+                    val rankedActresses = remember(mergedActresses, rankDomain, searchText, aliasVersion) {
+                        mergedActresses.filter { item ->
+                            val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
+                            val domOk = when (rankDomain) {
+                                "無碼" -> item.tags.contains("無碼")
+                                "歐美" -> item.tags.contains("歐美")
+                                else -> !item.tags.contains("男優")
+                            }
+                            qOk && domOk
+                        }.sortedByDescending {
+                            (if (it.tags.contains("推薦")) 2 else 0) + (if (it.avatarUrl.isNotBlank()) 1 else 0)
+                        }
+                    }
+                    LaunchedEffect(selectedTab, rankDomain, rankPeriod, rawBoard.size, rankedActresses.size) {
+                        if (!isLoadingHub) {
+                            if (rankPeriod == "演員月榜") {
+                                val attemptKey = "rank_actor_$rankDomain"
+                                if (rankedActresses.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
+                                    autoAttemptedKeys[attemptKey] = true
+                                    onRefreshRankBoard(rankDomain, rankPeriod)
+                                }
+                            } else {
+                                val attemptKey = "rank_$boardKey"
+                                if (rawBoard.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
+                                    autoAttemptedKeys[attemptKey] = true
+                                    onRefreshRankBoard(rankDomain, rankPeriod)
+                                }
+                            }
+                        }
+                    }
                     RankTabContent(
                         domains = rankDomains,
                         selectedDomain = rankDomain,
@@ -401,38 +483,103 @@ fun CatalogScreen(
                         selectedPeriod = rankPeriod,
                         onSelectPeriod = { rankPeriod = it },
                         updatedAt = rankingsUpdatedAt,
+                        statusNote = hubStatusNote,
+                        isLoading = isLoadingHub,
                         codes = boardCodes,
+                        rankedActresses = rankedActresses,
+                        onRefresh = { onRefreshRankBoard(rankDomain, rankPeriod) },
+                        onOpenFilter = { showAdvancedSheet = true },
+                        onCardClick = { detailItem = it.toDetailItem() },
+                        onActorClick = openActorMovies
+                    )
+                }
+
+                2 -> {
+                    val activeCatKey = if (categoryGenreChip != "全部") categoryGenreChip else categoryDomain
+                    val remoteCatCodes = categoryCodesByKey[activeCatKey].orEmpty()
+                    val catCodes = remember(
+                        remoteCatCodes, codes, categoryDomain, categoryGenreChip,
+                        searchText, aliasVersion, sortDesc, advFilter
+                    ) {
+                        val localMatches = codes.filter { item ->
+                            val domainOk = when (categoryDomain) {
+                                "無碼" -> item.category.contains("無碼") || item.title.contains("無碼")
+                                "歐美" -> item.category.contains("歐美") || item.title.contains("歐美")
+                                "FC2" -> item.code.startsWith("FC2", ignoreCase = true) || item.category.contains("FC2")
+                                "動漫" -> item.category.contains("動漫") || item.title.contains("COS", ignoreCase = true) || item.title.contains("VR", ignoreCase = true)
+                                else -> !item.category.contains("無碼") && !item.code.startsWith("FC2", ignoreCase = true)
+                            }
+                            val genreOk = categoryGenreChip == "全部" ||
+                                item.category.contains(categoryGenreChip, ignoreCase = true) ||
+                                item.title.contains(categoryGenreChip, ignoreCase = true)
+                            domainOk && genreOk
+                        }
+                        val merged = linkedMapOf<String, VideoCodeEntity>()
+                        remoteCatCodes.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                        localMatches.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                        val filtered = merged.values.filter { item ->
+                            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+                            val actorOk = advActorMatcher == null || advActorMatcher(arrayOf(item.actressName, item.title))
+                            val studioOk = advFilter.studioFilter == "不限" || item.title.contains(advFilter.studioFilter, ignoreCase = true)
+                            val catOk = advFilter.selectedCategories.isEmpty() ||
+                                advFilter.selectedCategories.any { item.category.contains(it) || item.title.contains(it) }
+                            val condOk = "可播放" !in advFilter.selectedConditions ||
+                                item.detailUrl.isNotBlank() || item.sourceSite.isNotBlank()
+                            qOk && actorOk && studioOk && catOk && condOk
+                        }
+                        if (sortDesc || advFilter.sortBy == "發行日期") filtered else filtered.reversed()
+                    }
+                    LaunchedEffect(selectedTab, activeCatKey, remoteCatCodes.size) {
+                        val attemptKey = "cat_$activeCatKey"
+                        if (!isLoadingHub && remoteCatCodes.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
+                            autoAttemptedKeys[attemptKey] = true
+                            onRefreshCategory(categoryDomain, categoryGenreChip)
+                        }
+                    }
+                    CategoryTabContent(
+                        domains = categoryDomains,
+                        selectedDomain = categoryDomain,
+                        onSelectDomain = { next ->
+                            categoryDomain = next
+                            categoryGenreChip = "全部"
+                        },
+                        genreChips = categoryGenreChips,
+                        selectedGenreChip = categoryGenreChip,
+                        onSelectGenreChip = { categoryGenreChip = it },
+                        codes = catCodes,
+                        isLoading = isLoadingHub,
+                        statusNote = hubStatusNote,
+                        sortDesc = sortDesc,
+                        onToggleSort = { sortDesc = !sortDesc },
+                        onRefresh = { onRefreshCategory(categoryDomain, categoryGenreChip) },
                         onOpenFilter = { showAdvancedSheet = true },
                         onCardClick = { detailItem = it.toDetailItem() }
                     )
                 }
 
-                2 -> CategoryTabContent(
-                    domains = categoryDomains,
-                    selectedDomain = categoryDomain,
-                    onSelectDomain = { categoryDomain = it },
-                    codes = filteredCodes,
-                    sortDesc = sortDesc,
-                    onToggleSort = { sortDesc = !sortDesc },
-                    onOpenFilter = { showAdvancedSheet = true },
-                    onCardClick = { detailItem = it.toDetailItem() }
-                )
-
-                3 -> ActorTabContent(
-                    domains = actorDomains,
-                    selectedDomain = actorDomain,
-                    onSelectDomain = { actorDomain = it },
-                    actresses = filteredActresses,
-                    onReset = {
-                        actorDomain = "推薦"
-                        searchText = ""
-                    },
-                    onActorClick = { actor ->
-                        searchText = actor.name
-                        selectedTab = 0
-                        homeSection = "全部"
+                3 -> {
+                    LaunchedEffect(selectedTab, actorDomain, filteredActresses.size) {
+                        val attemptKey = "actor_$actorDomain"
+                        if (!isLoadingHub && filteredActresses.isEmpty() && searchText.isBlank() && autoAttemptedKeys[attemptKey] != true) {
+                            autoAttemptedKeys[attemptKey] = true
+                            onRefreshActors(actorDomain)
+                        }
                     }
-                )
+                    ActorTabContent(
+                        domains = actorDomains,
+                        selectedDomain = actorDomain,
+                        onSelectDomain = { actorDomain = it },
+                        actresses = filteredActresses,
+                        isLoading = isLoadingHub,
+                        statusNote = hubStatusNote,
+                        onRefresh = { onRefreshActors(actorDomain) },
+                        onReset = {
+                            actorDomain = "推薦"
+                            searchText = ""
+                        },
+                        onActorClick = openActorMovies
+                    )
+                }
 
                 else -> MineTabContent(
                     actressesCount = actresses.size,
@@ -1101,10 +1248,16 @@ private fun RankTabContent(
     selectedPeriod: String,
     onSelectPeriod: (String) -> Unit,
     updatedAt: String,
+    statusNote: String,
+    isLoading: Boolean,
     codes: List<VideoCodeEntity>,
+    rankedActresses: List<ActressEntity>,
+    onRefresh: () -> Unit,
     onOpenFilter: () -> Unit,
-    onCardClick: (VideoCodeEntity) -> Unit
+    onCardClick: (VideoCodeEntity) -> Unit,
+    onActorClick: (ActressEntity) -> Unit
 ) {
+    val isActorRank = selectedPeriod == "演員月榜"
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1137,34 +1290,105 @@ private fun RankTabContent(
                 }
             }
         }
-        if (updatedAt.isNotBlank()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val countText = if (isActorRank) "${rankedActresses.size} 位演員" else "${codes.size} 部影片"
+            val infoText = when {
+                statusNote.isNotBlank() && isLoading -> statusNote
+                updatedAt.isNotBlank() -> "$countText · 更新 $updatedAt"
+                else -> countText
+            }
             Text(
-                text = "榜單更新：$updatedAt",
+                text = infoText,
                 color = JdbTextSecondary,
                 fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (isLoading) "爬取中..." else "刷新榜單",
+                color = JdbBlue,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clickable(enabled = !isLoading) { onRefresh() }
             )
         }
-        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
-            val rows = codes.chunked(2)
-            itemsIndexed(rows) { idx, rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = JdbBlue,
+                trackColor = JdbBlueSoft
+            )
+        }
+        if (isActorRank) {
+            if (rankedActresses.isEmpty()) {
+                HubEmptyState(
+                    message = if (isLoading) "正在爬取演員排行榜..." else "暫無該分區演員榜單",
+                    buttonText = "立即爬取演員榜",
+                    isLoading = isLoading,
+                    onAction = onRefresh,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    rowItems.forEachIndexed { colIdx, item ->
-                        MovieTwoColCard(
-                            item = item,
-                            rankNumber = idx * 2 + colIdx + 1,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onCardClick(item) }
+                    items(rankedActresses.withIndex().toList(), key = { "rank_act_${it.index}_${it.value.name}" }) { indexed ->
+                        ActorGridCard(
+                            actor = indexed.value,
+                            rankNumber = indexed.index + 1,
+                            onClick = { onActorClick(indexed.value) }
                         )
                     }
-                    if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        } else if (codes.isEmpty()) {
+            HubEmptyState(
+                message = if (isLoading) "正在爬取 $selectedDomain $selectedPeriod..." else "暫無 $selectedDomain $selectedPeriod 數據",
+                buttonText = "立即爬取榜單",
+                isLoading = isLoading,
+                onAction = onRefresh,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+                val rows = codes.chunked(2)
+                itemsIndexed(rows) { idx, rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEachIndexed { colIdx, item ->
+                            MovieTwoColCard(
+                                item = item,
+                                rankNumber = idx * 2 + colIdx + 1,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onCardClick(item) }
+                            )
+                        }
+                        if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
-        BottomActionStrip(leftText = "篩選", rightText = null, onLeftClick = onOpenFilter, onRightClick = {})
+        BottomActionStrip(
+            leftText = "篩選",
+            rightText = if (isLoading) "爬取中..." else "刷新",
+            onLeftClick = onOpenFilter,
+            onRightClick = { if (!isLoading) onRefresh() }
+        )
     }
 }
 
@@ -1173,9 +1397,15 @@ private fun CategoryTabContent(
     domains: List<String>,
     selectedDomain: String,
     onSelectDomain: (String) -> Unit,
+    genreChips: List<String>,
+    selectedGenreChip: String,
+    onSelectGenreChip: (String) -> Unit,
     codes: List<VideoCodeEntity>,
+    isLoading: Boolean,
+    statusNote: String,
     sortDesc: Boolean,
     onToggleSort: () -> Unit,
+    onRefresh: () -> Unit,
     onOpenFilter: () -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit
 ) {
@@ -1195,17 +1425,75 @@ private fun CategoryTabContent(
                 }
             }
         }
-        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
-            val rows = codes.chunked(2)
-            items(rows) { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            genreChips.forEach { chip ->
+                val active = chip == selectedGenreChip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) JdbBlueSoft else JdbSurface)
+                        .clickable { onSelectGenreChip(chip) }
+                        .padding(horizontal = 11.dp, vertical = 4.dp)
                 ) {
-                    rowItems.forEach { item ->
-                        MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
+                    Text(chip, color = if (active) JdbBlue else JdbTextSecondary, fontSize = 12.sp)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val label = if (selectedGenreChip != "全部") "$selectedDomain · $selectedGenreChip" else selectedDomain
+            Text(
+                text = if (isLoading && statusNote.isNotBlank()) statusNote else "$label · 共 ${codes.size} 部",
+                color = JdbTextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (isLoading) "爬取中..." else "刷新分類",
+                color = JdbBlue,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clickable(enabled = !isLoading) { onRefresh() }
+            )
+        }
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = JdbBlue,
+                trackColor = JdbBlueSoft
+            )
+        }
+        if (codes.isEmpty()) {
+            HubEmptyState(
+                message = if (isLoading) "正在爬取分類影片..." else "暫無該分類影片",
+                buttonText = "立即爬取此分類",
+                isLoading = isLoading,
+                onAction = onRefresh,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+                val rows = codes.chunked(2)
+                items(rows) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { item ->
+                            MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
+                        }
+                        if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
-                    if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1224,11 +1512,12 @@ private fun ActorTabContent(
     selectedDomain: String,
     onSelectDomain: (String) -> Unit,
     actresses: List<ActressEntity>,
+    isLoading: Boolean,
+    statusNote: String,
+    onRefresh: () -> Unit,
     onReset: () -> Unit,
     onActorClick: (ActressEntity) -> Unit
 ) {
-    val context = LocalContext.current
-    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1239,36 +1528,157 @@ private fun ActorTabContent(
                 Text(d, color = if (active) JdbTextPrimary else JdbTextSecondary, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.clickable { onSelectDomain(d) })
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(actresses, key = { "${it.id}_${it.name}" }) { actor ->
-                val avatarModel = normalizeCoverUrl(actor.avatarUrl)
-                val aliasSubtitle = remember(actor.name) { nameResolver.getDisplayAliases(actor.name) }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onActorClick(actor) }) {
-                    AsyncImage(
-                        model = if (avatarModel == null) null else ImageRequest.Builder(context)
-                            .data(avatarModel)
-                            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = actor.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(JdbSurface)
+            Text(
+                text = if (isLoading && statusNote.isNotBlank()) statusNote else "$selectedDomain · 共 ${actresses.size} 位（點擊自動搜片）",
+                color = JdbTextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (isLoading) "爬取中..." else "刷新演員",
+                color = JdbBlue,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clickable(enabled = !isLoading) { onRefresh() }
+            )
+        }
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = JdbBlue,
+                trackColor = JdbBlueSoft
+            )
+        }
+        if (actresses.isEmpty()) {
+            HubEmptyState(
+                message = if (isLoading) "正在爬取「$selectedDomain」演員..." else "暫無「$selectedDomain」演員數據",
+                buttonText = "立即爬取演員",
+                isLoading = isLoading,
+                onAction = onRefresh,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(actresses.withIndex().toList(), key = { "act_${it.index}_${it.value.name}" }) { indexed ->
+                    ActorGridCard(
+                        actor = indexed.value,
+                        rankNumber = null,
+                        onClick = { onActorClick(indexed.value) }
                     )
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(actor.name, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    if (aliasSubtitle.isNotBlank()) {
-                        Text(aliasSubtitle, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
                 }
             }
         }
-        BottomActionStrip(leftText = "篩選", rightText = "重置", onLeftClick = onReset, onRightClick = onReset)
+        BottomActionStrip(
+            leftText = if (isLoading) "爬取中..." else "刷新",
+            rightText = "重置",
+            onLeftClick = { if (!isLoading) onRefresh() },
+            onRightClick = onReset
+        )
+    }
+}
+
+@Composable
+private fun ActorGridCard(
+    actor: ActressEntity,
+    rankNumber: Int?,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
+    val avatarModel = normalizeCoverUrl(actor.avatarUrl)
+    val aliasSubtitle = remember(actor.name, actor.notes) {
+        nameResolver.getDisplayAliases(actor.name).ifBlank {
+            actor.notes.removePrefix("來源：").takeIf { it.isNotBlank() && !it.startsWith("推薦") }.orEmpty()
+        }
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(JdbSurface),
+            contentAlignment = Alignment.Center
+        ) {
+            if (avatarModel == null) {
+                Text(
+                    text = actor.name.take(2),
+                    color = JdbBlue,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(avatarModel)
+                        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                        .addHeader("Referer", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/")
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = actor.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (rankNumber != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (rankNumber <= 3) JdbBadgeRed else Color(0xCC000000))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text("$rankNumber", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(actor.name, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (aliasSubtitle.isNotBlank()) {
+            Text(aliasSubtitle, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun HubEmptyState(
+    message: String,
+    buttonText: String,
+    isLoading: Boolean,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Text(message, color = JdbTextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+            Button(
+                enabled = !isLoading,
+                onClick = onAction,
+                colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
+            ) {
+                Text(if (isLoading) "正在爬取..." else buttonText)
+            }
+        }
     }
 }
 

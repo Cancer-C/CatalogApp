@@ -250,4 +250,42 @@ class ActressNameResolverTest {
         assertEquals("2026-12-28", playArticles[0].publishedAt)
         assertTrue("SONE-614" in playArticles[0].extractedCodes)
     }
+
+    @Test
+    fun catalogHubFetcherParsesBoardsCategoriesAndActresses() {
+        val sampleJson = """
+            {
+              "updatedAt": "2026-12-31 09:00 UTC",
+              "boards": {
+                "有碼|日榜": [
+                  {"code": "IPZZ-965", "title": "桜空もも 新作 / 2026-12-01", "category": "有碼,字幕", "coverUrl": "https://example.com/1.jpg", "detailUrl": "https://av.xuchen520.vip/IPZZ-965"}
+                ]
+              },
+              "categories": {
+                "無碼": [
+                  {"code": "FC2-PPV-1234567", "title": "FC2 限定 / 2026-12-10", "category": "無碼", "coverUrl": "https://example.com/2.jpg"}
+                ]
+              },
+              "actresses": [
+                {"name": "桜空もも", "tags": "推薦,有碼(女)", "avatarUrl": "https://example.com/a1.jpg", "notes": "人氣榜"},
+                {"name": "しみけん", "tags": "男優,有碼(男)", "avatarUrl": "", "notes": "清水健"}
+              ]
+            }
+        """.trimIndent()
+        val hub = CatalogHubFetcher.parseHubJson(sampleJson)
+        assertEquals("2026-12-31 09:00 UTC", hub.updatedAt)
+        assertEquals(1, hub.boards["有碼|日榜"]?.size)
+        assertEquals("IPZZ-965", hub.boards["有碼|日榜"]?.first()?.code)
+        assertEquals(1, hub.categories["無碼"]?.size)
+        assertEquals(2, hub.actresses.size)
+
+        val merged = CatalogHubFetcher.mergeActressLists(
+            listOf(ActressEntity(name = "桜空もも", tags = "本地", avatarUrl = "")),
+            hub.actresses
+        )
+        assertEquals(2, merged.size)
+        val momo = merged.first { it.name == "桜空もも" }
+        assertEquals("https://example.com/a1.jpg", momo.avatarUrl)
+        assertTrue(momo.tags.contains("本地") && momo.tags.contains("推薦"))
+    }
 }

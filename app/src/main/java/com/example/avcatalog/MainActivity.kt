@@ -20,6 +20,8 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.AvNewsFetcher
 import com.example.avcatalog.data.CatalogDao
+import com.example.avcatalog.data.CatalogHubData
+import com.example.avcatalog.data.CatalogHubFetcher
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.OnlineSearchClient
@@ -98,11 +100,123 @@ class MainActivity : ComponentActivity() {
                 var searchStatus by rememberSaveable { mutableStateOf("") }
                 var aliasVersion by remember { mutableIntStateOf(0) }
 
-                val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
-                val emptyBoards: Map<String, List<VideoCodeEntity>> = emptyMap()
-                var rankingsByKey by remember { mutableStateOf(emptyBoards) }
-                var rankingsUpdatedAt by rememberSaveable { mutableStateOf("") }
-                val rankingsUrl = "https://cancer-c.github.io/CatalogApp/rankings.json"
+                val cachedHubInit = remember { CatalogHubFetcher.loadCachedHub(this@MainActivity) }
+                var hubData by remember { mutableStateOf(cachedHubInit) }
+                var isLoadingHub by remember { mutableStateOf(false) }
+                var hubStatusNote by remember { mutableStateOf("") }
+
+                val refreshCloudHub: () -> Unit = {
+                    scope.launch {
+                        isLoadingHub = true
+                        val fetched = runCatching { CatalogHubFetcher.fetchCloudHub(this@MainActivity) }
+                            .getOrDefault(CatalogHubData())
+                        if (fetched.boards.isNotEmpty() || fetched.categories.isNotEmpty() || fetched.actresses.isNotEmpty()) {
+                            hubData = fetched
+                            hubStatusNote = "已更新榜單/類別/演員 · ${fetched.updatedAt.ifBlank { nowText() }}"
+                        } else if (hubData.boards.isEmpty() && hubData.categories.isEmpty() && hubData.actresses.isEmpty()) {
+                            val liveBoard = runCatching { CatalogHubFetcher.fetchRankBoardLive("有碼", "日榜") }.getOrDefault(emptyList())
+                            val liveActors = runCatching { CatalogHubFetcher.fetchActorsLive("推薦") }.getOrDefault(emptyList())
+                            if (liveBoard.isNotEmpty() || liveActors.isNotEmpty()) {
+                                val nextBoards = hubData.boards.toMutableMap().apply {
+                                    if (liveBoard.isNotEmpty()) put("有碼|日榜", liveBoard)
+                                }
+                                val nextCats = hubData.categories.toMutableMap().apply {
+                                    if (liveBoard.isNotEmpty()) put("有碼", liveBoard)
+                                }
+                                hubData = hubData.copy(
+                                    updatedAt = nowText(),
+                                    boards = nextBoards,
+                                    categories = nextCats,
+                                    actresses = CatalogHubFetcher.mergeActressLists(liveActors, hubData.actresses)
+                                )
+                                hubStatusNote = "已即時抓取榜單 ${liveBoard.size} 條、演員 ${liveActors.size} 位"
+                            }
+                        }
+                        isLoadingHub = false
+                    }
+                }
+
+                val refreshRankBoard: (String, String) -> Unit = { domain, period ->
+                    scope.launch {
+                        isLoadingHub = true
+                        if (period == "演員月榜") {
+                            val actorDom = when (domain) {
+                                "無碼" -> "無碼"
+                                "歐美" -> "歐美(女)"
+                                else -> "推薦"
+                            }
+                            hubStatusNote = "正在抓取 $domain 演員月榜..."
+                            val liveActors = runCatching { CatalogHubFetcher.fetchActorsLive(actorDom) }
+                                .getOrDefault(emptyList())
+                            if (liveActors.isNotEmpty()) {
+                                hubData = hubData.copy(
+                                    updatedAt = nowText(),
+                                    actresses = CatalogHubFetcher.mergeActressLists(liveActors, hubData.actresses)
+                                )
+                                hubStatusNote = "已更新演員榜 ${liveActors.size} 位"
+                            } else {
+                                hubStatusNote = "暫未抓到演員榜，請稍後重試"
+                            }
+                        } else {
+                            hubStatusNote = "正在抓取 $domain · $period..."
+                            val liveList = runCatching { CatalogHubFetcher.fetchRankBoardLive(domain, period) }
+                                .getOrDefault(emptyList())
+                            if (liveList.isNotEmpty()) {
+                                val nextBoards = hubData.boards.toMutableMap()
+                                nextBoards["$domain|$period"] = liveList
+                                hubData = hubData.copy(
+                                    updatedAt = nowText(),
+                                    boards = nextBoards
+                                )
+                                hubStatusNote = "已更新 $domain $period（${liveList.size} 條）"
+                            } else {
+                                hubStatusNote = "暫未抓到 $domain $period，請檢查網路或切換節點"
+                            }
+                        }
+                        isLoadingHub = false
+                    }
+                }
+
+                val refreshCategory: (String, String) -> Unit = { domain, genreChip ->
+                    scope.launch {
+                        isLoadingHub = true
+                        val key = if (genreChip != "全部") genreChip else domain
+                        hubStatusNote = "正在抓取「$key」分類影片..."
+                        val liveList = runCatching { CatalogHubFetcher.fetchCategoryLive(domain, genreChip) }
+                            .getOrDefault(emptyList())
+                        if (liveList.isNotEmpty()) {
+                            val nextCats = hubData.categories.toMutableMap()
+                            nextCats[key] = liveList
+                            hubData = hubData.copy(
+                                updatedAt = nowText(),
+                                categories = nextCats
+                            )
+                            hubStatusNote = "已更新「$key」分類（${liveList.size} 條）"
+                        } else {
+                            hubStatusNote = "暫未抓到「$key」分類，請稍後重試"
+                        }
+                        isLoadingHub = false
+                    }
+                }
+
+                val refreshActors: (String) -> Unit = { domain ->
+                    scope.launch {
+                        isLoadingHub = true
+                        hubStatusNote = "正在抓取「$domain」演員列表..."
+                        val liveActors = runCatching { CatalogHubFetcher.fetchActorsLive(domain) }
+                            .getOrDefault(emptyList())
+                        if (liveActors.isNotEmpty()) {
+                            hubData = hubData.copy(
+                                updatedAt = nowText(),
+                                actresses = CatalogHubFetcher.mergeActressLists(liveActors, hubData.actresses)
+                            )
+                            hubStatusNote = "已更新「$domain」演員（${liveActors.size} 位）"
+                        } else {
+                            hubStatusNote = "暫未抓到「$domain」演員，請稍後重試"
+                        }
+                        isLoadingHub = false
+                    }
+                }
 
                 val cachedNewsInit = remember { AvNewsFetcher.loadCachedArticles(this@MainActivity) }
                 var newsArticles by remember { mutableStateOf<List<NewsArticle>>(cachedNewsInit.first) }
@@ -138,6 +252,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     refreshNews()
+                    refreshCloudHub()
                 }
 
                 val syncStatsFromUrl: (String) -> Unit = { targetUrl ->
@@ -161,12 +276,9 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                         runCatching {
-                            val rawRank = withContext(Dispatchers.IO) { httpGet(rankingsUrl) }
-                            val parsedRank = parseRankingsJson(rawRank)
-                            if (parsedRank.isNotEmpty()) {
-                                rankingsByKey = parsedRank
-                                rankingsUpdatedAt = nowText()
-                                rankPrefs.edit().putString("rankings_json", rawRank).apply()
+                            val fetchedHub = CatalogHubFetcher.fetchCloudHub(this@MainActivity)
+                            if (fetchedHub.boards.isNotEmpty() || fetchedHub.categories.isNotEmpty() || fetchedHub.actresses.isNotEmpty()) {
+                                hubData = fetchedHub
                             }
                         }
                     }
@@ -191,8 +303,15 @@ class MainActivity : ComponentActivity() {
                         pendingExportJson = buildExportJson(actresses, codes)
                         exportLauncher.launch("av_catalog_backup.json")
                     },
-                    rankingsByKey = rankingsByKey,
-                    rankingsUpdatedAt = rankingsUpdatedAt,
+                    rankingsByKey = hubData.boards,
+                    rankingsUpdatedAt = hubData.updatedAt,
+                    categoryCodesByKey = hubData.categories,
+                    hubActresses = hubData.actresses,
+                    isLoadingHub = isLoadingHub,
+                    hubStatusNote = hubStatusNote,
+                    onRefreshRankBoard = refreshRankBoard,
+                    onRefreshCategory = refreshCategory,
+                    onRefreshActors = refreshActors,
                     isSearching = isSearching,
                     searchStatus = searchStatus,
                     aliasVersion = aliasVersion,
@@ -337,37 +456,6 @@ private fun parseCatalogJson(raw: String): SearchBundle {
         }
     }
     return SearchBundle(actresses = actresses, codes = codes)
-}
-
-private fun parseRankingsJson(raw: String): Map<String, List<VideoCodeEntity>> {
-    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
-    val boardsObj = root.optJSONObject("boards") ?: root
-    val result = linkedMapOf<String, List<VideoCodeEntity>>()
-    val keys = boardsObj.keys()
-    while (keys.hasNext()) {
-        val key = keys.next()
-        val arr = boardsObj.optJSONArray(key) ?: continue
-        val list = buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val code = obj.optString("code").trim().uppercase()
-                if (code.isEmpty()) continue
-                add(
-                    VideoCodeEntity(
-                        code = code,
-                        title = obj.optString("title").ifBlank { code },
-                        actressName = obj.optString("actressName"),
-                        category = obj.optString("category"),
-                        coverUrl = obj.optString("coverUrl"),
-                        detailUrl = obj.optString("detailUrl"),
-                        sourceSite = obj.optString("sourceSite")
-                    )
-                )
-            }
-        }
-        if (list.isNotEmpty()) result[key] = list
-    }
-    return result
 }
 
 private fun buildExportJson(actresses: List<ActressEntity>, codes: List<VideoCodeEntity>): String {
