@@ -666,6 +666,96 @@ fun MagnetSearchDialog(
                         }
                     }
 
+                    val cleanPlayerJs = """
+                        (function() {
+                            if (window.__catalogCleanApplied) return;
+                            var styleId = 'catalog-clean-player-style';
+                            function hasVideoPlayer() {
+                                return !!document.querySelector('video, .plyr, .video-player, #player, .aspect-w-16 iframe, iframe[src*="embed"], iframe[src*="player"]');
+                            }
+                            function isCloudflarePage() {
+                                var t = (document.title || '').toLowerCase();
+                                var b = (document.body ? document.body.innerText.slice(0, 600) : '').toLowerCase();
+                                return t.indexOf('just a moment') !== -1 || b.indexOf('cf-turnstile') !== -1 || b.indexOf('请验证您是真人') !== -1;
+                            }
+                            function applyClean() {
+                                if (isCloudflarePage() || !hasVideoPlayer()) return;
+                                var style = document.getElementById(styleId);
+                                if (!style) {
+                                    style = document.createElement('style');
+                                    style.id = styleId;
+                                    style.textContent = [
+                                        'html, body { background: #111111 !important; color: #f5f5f5 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
+                                        'header, nav, footer, aside, .header, .site-header, .navbar, .nav, .footer, .site-footer, .sidebar, .app-banner, .banner, .ad, .ads, .advertisement, .cookie-consent, .modal-backdrop, .breadcrumb, .comments, #comments, .related, .related-videos, #list_videos_related_videos, .video-tabs, .tab-content, .tags, .models, .sponsors, .share-buttons, .social, .action-buttons { display: none !important; }',
+                                        '.video-info .info-header .header-right, .video-info .info-header .header-left h6, .video-info .info-header .header-left p, .video-info .info-header .header-left .text-center, .video-info .info-header .header-left .my-2, .video-info .info-header .header-left .my-3, .video-info .info-header .header-left small, .video-info .info-header .header-left .badge, .video-info .info-header .header-left .btn, .video-info > *:not(.info-header) { display: none !important; }',
+                                        '.video-info { background: #111111 !important; border: none !important; padding: 12px 14px !important; margin: 0 !important; }',
+                                        '.video-info .info-header { border: none !important; padding: 0 !important; margin: 0 !important; display: block !important; }',
+                                        '.video-info .info-header .header-left { width: 100% !important; max-width: 100% !important; padding: 0 !important; margin: 0 !important; }',
+                                        '.video-info .info-header .header-left h4, .video-info h1, .video-info h4, main h1, h1.text-base, h1.title { display: block !important; color: #f5f5f5 !important; font-size: 15px !important; line-height: 1.45 !important; font-weight: 600 !important; margin: 0 !important; padding: 0 !important; }',
+                                        '.plyr, .video-player, #player { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: 0 !important; background: #000 !important; }',
+                                        '.site-content, .container, .container-fluid, main, #site-content { padding: 0 !important; margin: 0 !important; max-width: 100% !important; background: #111111 !important; }',
+                                        '.row { margin: 0 !important; }',
+                                        '[class*="col-"] { padding: 0 !important; }'
+                                    ].join('\n');
+                                    (document.head || document.documentElement).appendChild(style);
+                                }
+                                // Mark direct player + title container path and hide unrelated siblings
+                                var player = document.querySelector('.plyr, .video-player, #player, video');
+                                var title = document.querySelector('.video-info .info-header .header-left h4, .video-info h4, main h1, h1');
+                                if (player) {
+                                    var keep = new Set();
+                                    function markAncestors(el) {
+                                        var cur = el;
+                                        while (cur && cur !== document.body && cur !== document.documentElement) {
+                                            keep.add(cur);
+                                            cur = cur.parentElement;
+                                        }
+                                    }
+                                    markAncestors(player);
+                                    if (title) markAncestors(title);
+                                    keep.forEach(function(node) {
+                                        var parent = node.parentElement;
+                                        if (!parent) return;
+                                        for (var i = 0; i < parent.children.length; i++) {
+                                            var sib = parent.children[i];
+                                            if (sib === node || keep.has(sib)) continue;
+                                            var tag = (sib.tagName || '').toLowerCase();
+                                            if (tag === 'script' || tag === 'style' || tag === 'link') continue;
+                                            // Keep title element itself & player controls
+                                            if (title && (sib === title || sib.contains(title))) continue;
+                                            if (player && (sib === player || sib.contains(player))) continue;
+                                            sib.style.setProperty('display', 'none', 'important');
+                                        }
+                                    });
+                                    if (title) {
+                                        title.style.setProperty('display', 'block', 'important');
+                                        title.style.setProperty('color', '#f5f5f5', 'important');
+                                        title.style.setProperty('font-size', '15px', 'important');
+                                        title.style.setProperty('line-height', '1.45', 'important');
+                                        title.style.setProperty('padding', '12px 14px', 'important');
+                                        title.style.setProperty('margin', '0', 'important');
+                                        // Hide sibling chrome right next to the title (views, date, likes, author badges)
+                                        var tp = title.parentElement;
+                                        if (tp) {
+                                            for (var j = 0; j < tp.children.length; j++) {
+                                                var tSib = tp.children[j];
+                                                if (tSib === title || (player && (tSib === player || tSib.contains(player)))) continue;
+                                                var tTag = (tSib.tagName || '').toLowerCase();
+                                                if (tTag === 'script' || tTag === 'style') continue;
+                                                tSib.style.setProperty('display', 'none', 'important');
+                                            }
+                                        }
+                                    }
+                                    window.scrollTo(0, 0);
+                                    window.__catalogCleanApplied = true;
+                                }
+                            }
+                            applyClean();
+                            setTimeout(applyClean, 600);
+                            setTimeout(applyClean, 1500);
+                        })();
+                    """.trimIndent()
+
                     AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
                         factory = { ctx ->
@@ -687,10 +777,18 @@ fun MagnetSearchDialog(
                                         val u = request?.url?.toString().orEmpty()
                                         return !(u.startsWith("http://") || u.startsWith("https://"))
                                     }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        view?.evaluateJavascript(cleanPlayerJs, null)
+                                    }
                                 }
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         watchLoadingProgress = newProgress
+                                        if (newProgress >= 90) {
+                                            view?.evaluateJavascript(cleanPlayerJs, null)
+                                        }
                                     }
                                 }
                                 tag = currentWatchUrl
