@@ -594,14 +594,14 @@ object FeatureToolsFetcher {
         val enc = if (code.isNotEmpty()) encode(code) else ""
         return listOf(
             OnlineWatchSource(
-                name = "MissAV",
-                badge = "高清線路",
-                url = if (code.isNotEmpty()) "https://missav.ws/cn/$slug" else "https://missav.ws/cn"
+                name = "Jable",
+                badge = "高清直連",
+                url = if (code.isNotEmpty()) "https://jable.tv/videos/$slug/" else "https://jable.tv/"
             ),
             OnlineWatchSource(
-                name = "Jable",
+                name = "MissAV",
                 badge = "中字線路",
-                url = if (code.isNotEmpty()) "https://jable.tv/videos/$slug/" else "https://jable.tv/"
+                url = if (code.isNotEmpty()) "https://missav.ws/cn/$slug" else "https://missav.ws/cn"
             ),
             OnlineWatchSource(
                 name = "SupJav",
@@ -617,10 +617,13 @@ object FeatureToolsFetcher {
     }
 
     /**
-     * Checks which candidate sources actually contain the requested code and are directly accessible.
-     * Does NOT bypass CAPTCHAs or Cloudflare human verification: gated sites are marked NEEDS_VERIFICATION.
+     * Checks candidate sources using WebView's existing cookies (never bypassing security checks).
+     * Only hides sources that genuinely return 404 or do not contain the requested code.
      */
-    suspend fun probeOnlineWatchSources(rawCode: String): List<OnlineWatchSource> = withContext(Dispatchers.IO) {
+    suspend fun probeOnlineWatchSources(
+        rawCode: String,
+        cookieProvider: (String) -> String? = { null }
+    ): List<OnlineWatchSource> = withContext(Dispatchers.IO) {
         val code = rawCode.trim().uppercase()
         val base = buildOnlineWatchSources(code)
         if (code.isEmpty()) return@withContext base
@@ -630,15 +633,19 @@ object FeatureToolsFetcher {
 
         base.map { src ->
             runCatching {
+                val cookie = cookieProvider(src.url).orEmpty()
                 val conn = (URL(src.url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 5_000
-                    readTimeout = 6_000
+                    connectTimeout = 4_500
+                    readTimeout = 5_000
                     instanceFollowRedirects = true
                     setRequestProperty(
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                     )
+                    if (cookie.isNotBlank()) {
+                        setRequestProperty("Cookie", cookie)
+                    }
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7")
                 }
@@ -650,24 +657,16 @@ object FeatureToolsFetcher {
                 conn.disconnect()
 
                 val low = body.lowercase()
-                val isChallenge = statusCode in listOf(403, 503) ||
-                    low.contains("cf-turnstile") ||
-                    low.contains("just a moment") ||
-                    low.contains("attention required") ||
-                    low.contains("安全验证") ||
-                    low.contains("请验证您是真人")
-
                 when {
-                    isChallenge -> src.copy(status = WatchSourceStatus.NEEDS_VERIFICATION, badge = "需真人驗證")
                     statusCode == 404 -> src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "無片源")
                     statusCode in 200..299 && (low.contains(codeLow) || low.contains(normalizedNoDash)) ->
-                        src.copy(status = WatchSourceStatus.AVAILABLE, badge = "可直連")
+                        src.copy(status = WatchSourceStatus.AVAILABLE, badge = "可播放")
                     statusCode in 200..299 ->
                         src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "未收錄")
-                    else -> src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "暫不可用")
+                    else -> src.copy(status = WatchSourceStatus.UNKNOWN)
                 }
             }.getOrElse {
-                src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "連線失敗")
+                src.copy(status = WatchSourceStatus.UNKNOWN)
             }
         }
     }
