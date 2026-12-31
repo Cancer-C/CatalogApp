@@ -5,7 +5,9 @@ import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class FetchResult(
     val actressName: String,
@@ -17,6 +19,18 @@ data class ParsedStar(
     val name: String,
     val starUrl: String,
     val avatarUrl: String
+)
+
+data class MoviePreviewImage(
+    val fullUrl: String,
+    val thumbUrl: String = fullUrl,
+    val isCover: Boolean = false
+)
+
+data class MoviePreviewGallery(
+    val hdCoverUrl: String = "",
+    val screenshots: List<MoviePreviewImage> = emptyList(),
+    val detailUrl: String = ""
 )
 
 object JavBusFetcher {
@@ -282,5 +296,174 @@ object JavBusFetcher {
             codes = codeList,
             searchQueryPipe = pipeQuery
         )
+    }
+
+    private val previewGalleryCache = ConcurrentHashMap<String, MoviePreviewGallery>()
+    private val imageExtRegex = Regex("""\.(?:jpe?g|png|webp|bmp|gif)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
+
+    private fun unwrapImageUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val marker = "/img?u="
+        val lastIdx = trimmed.lastIndexOf(marker)
+        if (lastIdx != -1) {
+            val inner = trimmed.substring(lastIdx + marker.length).substringBefore("&")
+            val decoded = runCatching { URLDecoder.decode(inner, "UTF-8") }.getOrDefault(inner)
+            if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
+                return decoded.trim()
+            }
+        }
+        return trimmed
+    }
+
+    private fun isValidPreviewImageUrl(raw: String): Boolean {
+        val u = raw.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return false
+        val low = u.lowercase()
+        if (low.endsWith(".svg") || low.contains("favicon") || low.contains("/logo") ||
+            low.contains("/actress/") || low.contains("/avatar/") || low.contains("loading.")
+        ) {
+            return false
+        }
+        return imageExtRegex.containsMatchIn(low) ||
+            low.contains("/pics/") ||
+            low.contains("/imgs/") ||
+            low.contains("dmm.co.jp") ||
+            low.contains("jdbstatic") ||
+            low.contains("sample")
+    }
+
+    fun buildMovieDetailUrls(code: String, pageUrl: String): List<String> {
+        val urls = LinkedHashSet<String>()
+        val trimmedPage = pageUrl.trim()
+        val isListOrSearchPage = trimmedPage.contains("/search/", ignoreCase = true) ||
+            trimmedPage.contains("/searchstar/", ignoreCase = true) ||
+            trimmedPage.contains("/star/", ignoreCase = true) ||
+            trimmedPage.contains("/actors/", ignoreCase = true)
+
+        if (trimmedPage.startsWith("http") && !isListOrSearchPage) {
+            urls += trimmedPage
+        }
+
+        val cleanCode = code.trim().uppercase()
+        if (cleanCode.isNotEmpty()) {
+            val origin = if (trimmedPage.startsWith("http")) originOf(trimmedPage) else SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
+            urls += "$origin/$cleanCode"
+            val compact = cleanCode.replace("-", "")
+            if (compact != cleanCode) {
+                urls += "$origin/$compact"
+            }
+            if (origin != SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN) {
+                urls += "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/$cleanCode"
+            }
+        }
+        return urls.toList()
+    }
+
+    fun parseMoviePreviewGallery(html: String, baseUrl: String): MoviePreviewGallery {
+        checkRateLimitBody(html)
+        val doc = Jsoup.parse(html, baseUrl)
+
+        // 1. Extract HD full cover from detail page
+        val bigLink = doc.selectFirst("a.bigImage, .screencap a[href]")
+        val coverImg = doc.selectFirst("a.bigImage img, .screencap img, .video-cover img, .column-video-cover img, img.video-cover")
+        val hdCover = listOf(
+            bigLink?.absUrl("href").orEmpty(),
+            coverImg?.absUrl("data-src").orEmpty(),
+            coverImg?.absUrl("data-original").orEmpty(),
+            coverImg?.absUrl("src").orEmpty()
+        )
+            .map { unwrapImageUrl(it) }
+            .firstOrNull { isValidPreviewImageUrl(it) }
+            .orEmpty()
+
+        // 2. Extract scene preview screenshots (JavBus #sample-waterfall a.sample-box & JavDB .preview-images a.tile-item)
+        val seen = LinkedHashSet<String>()
+        if (hdCover.isNotEmpty()) seen += hdCover
+        val screenshots = mutableListOf<MoviePreviewImage>()
+
+        val sampleAnchors = doc.select(
+            "#sample-waterfall a.sample-box, a.sample-box, .preview-images a.tile-item, .tile-images a.tile-item, [id*=sample] a[href], [class*=sample] a[href]"
+        )
+        for (a in sampleAnchors) {
+            val hrefUrl = unwrapImageUrl(a.absUrl("href"))
+            val img = a.selectFirst("img")
+            val imgUrl = listOf(
+                img?.absUrl("data-src").orEmpty(),
+                img?.absUrl("data-original").orEmpty(),
+                img?.absUrl("src").orEmpty()
+            ).map { unwrapImageUrl(it) }.firstOrNull { isValidPreviewImageUrl(it) }.orEmpty()
+
+            val fullUrl = when {
+                isValidPreviewImageUrl(hrefUrl) -> hrefUrl
+                imgUrl.isNotEmpty() -> imgUrl
+                else -> continue
+            }
+            if (!seen.add(fullUrl)) continue
+            screenshots += MoviePreviewImage(
+                fullUrl = fullUrl,
+                thumbUrl = imgUrl.ifBlank { fullUrl },
+                isCover = false
+            )
+        }
+
+        // Fallback: standalone <img> elements inside sample/preview containers
+        if (screenshots.isEmpty()) {
+            val sampleImgs = doc.select("#sample-waterfall img, .sample-box img, .preview-images img")
+            for (img in sampleImgs) {
+                val imgUrl = listOf(
+                    img.absUrl("data-src"),
+                    img.absUrl("data-original"),
+                    img.absUrl("src")
+                ).map { unwrapImageUrl(it) }.firstOrNull { isValidPreviewImageUrl(it) }.orEmpty()
+                if (imgUrl.isEmpty() || !seen.add(imgUrl)) continue
+                screenshots += MoviePreviewImage(
+                    fullUrl = imgUrl,
+                    thumbUrl = imgUrl,
+                    isCover = false
+                )
+            }
+        }
+
+        return MoviePreviewGallery(
+            hdCoverUrl = hdCover,
+            screenshots = screenshots,
+            detailUrl = baseUrl
+        )
+    }
+
+    fun getCachedPreviewGallery(code: String): MoviePreviewGallery? =
+        previewGalleryCache[code.trim().uppercase()]
+
+    suspend fun fetchMoviePreviewGallery(
+        code: String,
+        pageUrl: String,
+        cookie: String = ""
+    ): MoviePreviewGallery = withContext(Dispatchers.IO) {
+        val cacheKey = code.trim().uppercase().ifBlank { pageUrl.trim() }
+        previewGalleryCache[cacheKey]?.let { return@withContext it }
+
+        val candidateUrls = buildMovieDetailUrls(code, pageUrl)
+        var best = MoviePreviewGallery(detailUrl = pageUrl)
+
+        for (url in candidateUrls) {
+            val parsed = runCatching {
+                val html = fetchHtml(url, cookie = cookie, connectMs = 7_000, readMs = 10_000)
+                parseMoviePreviewGallery(html, url)
+            }.getOrNull() ?: continue
+
+            if (parsed.screenshots.isNotEmpty()) {
+                best = parsed
+                break
+            }
+            if (best.hdCoverUrl.isBlank() && parsed.hdCoverUrl.isNotBlank()) {
+                best = parsed
+            }
+        }
+
+        if (best.hdCoverUrl.isNotBlank() || best.screenshots.isNotEmpty()) {
+            previewGalleryCache[cacheKey] = best
+        }
+        best
     }
 }

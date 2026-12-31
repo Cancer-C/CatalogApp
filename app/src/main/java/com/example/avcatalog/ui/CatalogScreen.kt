@@ -3,15 +3,20 @@ package com.example.avcatalog.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -43,7 +49,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.ActressNameResolver
+import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.MoviePreviewImage
+import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
+import kotlinx.coroutines.launch
 import java.net.URLDecoder
 
 private val JdbBg = Color(0xFFFFFFFF)
@@ -417,7 +427,6 @@ fun CatalogScreen(
 
     detailItem?.let { item ->
         val isFav = item.code in favorites
-        val detailCover = normalizeCoverUrl(item.imageUrl)
         AlertDialog(
             containerColor = JdbBg,
             onDismissRequest = { detailItem = null },
@@ -429,22 +438,12 @@ fun CatalogScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (detailCover != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(detailCover)
-                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 230.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(JdbSurface)
-                        )
-                    }
+                    MovieDetailImageGallery(
+                        code = item.code,
+                        initialCoverUrl = item.imageUrl,
+                        pageUrl = item.pageUrl,
+                        title = item.title
+                    )
                     Text(item.subtitle, color = JdbTextSecondary, fontSize = 13.sp)
                     if (item.pageUrl.isNotBlank()) {
                         Text(item.pageUrl, color = JdbTextSecondary, fontSize = 11.sp, maxLines = 2)
@@ -481,6 +480,244 @@ fun CatalogScreen(
                 TextButton(onClick = { detailItem = null }) { Text("關閉", color = JdbTextSecondary) }
             }
         )
+    }
+}
+
+@Composable
+private fun MovieDetailImageGallery(
+    code: String,
+    initialCoverUrl: String,
+    pageUrl: String,
+    title: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val initialNormalized = remember(initialCoverUrl) { normalizeCoverUrl(initialCoverUrl) }
+
+    var fetchedGallery by remember(code, pageUrl) {
+        mutableStateOf(JavBusFetcher.getCachedPreviewGallery(code))
+    }
+    var isLoading by remember(code, pageUrl) {
+        mutableStateOf(fetchedGallery == null)
+    }
+
+    LaunchedEffect(code, pageUrl) {
+        val cached = JavBusFetcher.getCachedPreviewGallery(code)
+        if (cached != null) {
+            fetchedGallery = cached
+            isLoading = false
+        } else {
+            isLoading = true
+            fetchedGallery = runCatching {
+                JavBusFetcher.fetchMoviePreviewGallery(code = code, pageUrl = pageUrl)
+            }.getOrNull()
+            isLoading = false
+        }
+    }
+
+    val images = remember(initialNormalized, fetchedGallery) {
+        buildList {
+            val hdCover = fetchedGallery?.hdCoverUrl?.takeIf { it.isNotBlank() }
+            val coverFull = hdCover ?: initialNormalized
+            if (!coverFull.isNullOrBlank()) {
+                add(
+                    MoviePreviewImage(
+                        fullUrl = coverFull,
+                        thumbUrl = initialNormalized ?: coverFull,
+                        isCover = true
+                    )
+                )
+            }
+            fetchedGallery?.screenshots?.forEach { shot ->
+                if (none { it.fullUrl == shot.fullUrl }) {
+                    add(shot)
+                }
+            }
+        }
+    }
+
+    if (images.isEmpty() && !isLoading) return
+
+    val safeCount = images.size.coerceAtLeast(1)
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { safeCount })
+    val thumbListState = rememberLazyListState()
+
+    LaunchedEffect(pagerState.currentPage, images.size) {
+        if (images.size > 1 && pagerState.currentPage in images.indices) {
+            thumbListState.animateScrollToItem(pagerState.currentPage)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(225.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(JdbSurface),
+            contentAlignment = Alignment.Center
+        ) {
+            if (images.isNotEmpty()) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val imgItem = images.getOrNull(page) ?: return@HorizontalPager
+                    var fallbackStage by remember(imgItem.fullUrl) { mutableIntStateOf(0) }
+                    val candidateUrl = when (fallbackStage) {
+                        0 -> imgItem.fullUrl
+                        1 -> imgItem.thumbUrl.ifBlank {
+                            JavBusFetcher.proxifyCoverUrl(imgItem.fullUrl, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+                        }
+                        else -> JavBusFetcher.proxifyCoverUrl(imgItem.fullUrl, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+                    }
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(candidateUrl)
+                            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                            .addHeader("Referer", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/")
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = if (imgItem.isCover) title else "$title 劇照 $page",
+                        contentScale = ContentScale.Fit,
+                        onError = {
+                            if (fallbackStage < 2) fallbackStage++
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            if (images.size > 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x8A000000))
+                        .clickable {
+                            val prev = if (pagerState.currentPage > 0) pagerState.currentPage - 1 else images.lastIndex
+                            scope.launch { pagerState.animateScrollToPage(prev) }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "上一張",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x8A000000))
+                        .clickable {
+                            val next = (pagerState.currentPage + 1) % images.size
+                            scope.launch { pagerState.animateScrollToPage(next) }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "下一張",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            if (images.isNotEmpty()) {
+                val curIdx = pagerState.currentPage.coerceIn(0, images.lastIndex)
+                val badgeLabel = if (images[curIdx].isCover) "封面" else "劇照"
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x8A000000))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(badgeLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x8A000000))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text("${curIdx + 1} / ${images.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (isLoading) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 1.5.dp,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text("載入劇情截圖...", color = Color.White, fontSize = 10.sp)
+                }
+            }
+        }
+
+        if (images.size > 1) {
+            LazyRow(
+                state = thumbListState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(images) { idx, imgItem ->
+                    val selected = idx == pagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .size(width = 56.dp, height = 38.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(JdbSurface)
+                            .border(
+                                width = if (selected) 2.dp else 0.5.dp,
+                                color = if (selected) JdbBlue else JdbBorder,
+                                shape = RoundedCornerShape(5.dp)
+                            )
+                            .clickable {
+                                scope.launch { pagerState.animateScrollToPage(idx) }
+                            }
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(imgItem.thumbUrl.ifBlank { imgItem.fullUrl })
+                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                .addHeader("Referer", "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/")
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "縮圖 ${idx + 1}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        } else if (!isLoading) {
+            Text("暫無更多劇情截圖", color = JdbTextSecondary, fontSize = 11.sp)
+        }
     }
 }
 

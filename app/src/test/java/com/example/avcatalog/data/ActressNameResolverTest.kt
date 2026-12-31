@@ -149,4 +149,37 @@ class ActressNameResolverTest {
         assertEquals("Momo Sakura", stars[0].name)
         assertEquals("https://av.xuchen520.vip/star/r7y", stars[0].starUrl)
     }
+
+    @Test
+    fun javBusFetcherParsesMovieDetailCoverAndSampleScreenshots() {
+        val urls = JavBusFetcher.buildMovieDetailUrls("SMBD-115", "https://av.xuchen520.vip/search/%E5%A4%A7%E6%A9%8B%E6%9C%AA%E4%B9%85")
+        assertEquals("https://av.xuchen520.vip/SMBD-115", urls.first())
+        assertTrue("https://av.xuchen520.vip/SMBD115" in urls)
+
+        val detailHtml = """
+            <html><body>
+              <div class="screencap">
+                <a class="bigImage" href="/imgs/cover/abc_b.jpg">
+                  <img src="/imgs/cover/abc_b.jpg" />
+                </a>
+              </div>
+              <div id="sample-waterfall">
+                <a class="sample-box" href="https://av.xuchen520.vip/imgs/sample/s1_l.jpg">
+                  <div class="photo-frame"><img src="https://av.xuchen520.vip/imgs/sample/s1.jpg" /></div>
+                </a>
+                <a class="sample-box" href="https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965jp-2.jpg">
+                  <div class="photo-frame"><img src="https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965-2.jpg" /></div>
+                </a>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val gallery = JavBusFetcher.parseMoviePreviewGallery(detailHtml, "https://av.xuchen520.vip/SMBD-115")
+        assertEquals("https://av.xuchen520.vip/imgs/cover/abc_b.jpg", gallery.hdCoverUrl)
+        assertEquals(2, gallery.screenshots.size)
+        assertEquals("https://av.xuchen520.vip/imgs/sample/s1_l.jpg", gallery.screenshots[0].fullUrl)
+        assertEquals("https://av.xuchen520.vip/imgs/sample/s1.jpg", gallery.screenshots[0].thumbUrl)
+        assertEquals("https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965jp-2.jpg", gallery.screenshots[1].fullUrl)
+        assertEquals("https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965-2.jpg", gallery.screenshots[1].thumbUrl)
+    }
 }
