@@ -1,7 +1,13 @@
 package com.example.avcatalog.ui
 
-import android.content.Intent
+import android.annotation.SuppressLint
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -43,6 +50,8 @@ import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MagnetItem
 import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.SearchTemplateConfig
+import com.example.avcatalog.data.TorrentDownloadManager
+import com.example.avcatalog.data.TorrentDownloadTask
 import com.example.avcatalog.data.VideoCodeEntity
 import kotlinx.coroutines.launch
 
@@ -271,17 +280,26 @@ fun MagnetSearchDialog(
     initialCode: String,
     initialDetailUrl: String,
     quickCodes: List<String>,
+    initialTab: Int = 0,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(Unit) {
+        TorrentDownloadManager.initIfNeeded(context)
+    }
+
+    val downloadTasks by TorrentDownloadManager.tasks.collectAsState()
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+
     var codeInput by remember(initialCode) { mutableStateOf(initialCode.trim().uppercase()) }
+    var directMagnetInput by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<MagnetItem>>(emptyList()) }
     var statusText by remember { mutableStateOf("") }
-    var copiedNotice by remember { mutableStateOf("") }
+    var noticeText by remember { mutableStateOf("") }
 
     fun triggerSearch(target: String, detailUrl: String = "") {
         val clean = target.trim().uppercase()
@@ -290,14 +308,15 @@ fun MagnetSearchDialog(
             return
         }
         codeInput = clean
+        activeTab = 0
         scope.launch {
             isLoading = true
-            copiedNotice = ""
+            noticeText = ""
             statusText = "正在從 JavBus 與 Sukebei 抓取「$clean」磁力連結..."
             val (found, errors) = FeatureToolsFetcher.fetchMagnetLinks(clean, detailUrl)
             items = found
             statusText = if (found.isNotEmpty()) {
-                "共找到 ${found.size} 條「$clean」磁力資源"
+                "共找到 ${found.size} 條「$clean」磁力資源（點擊「內置下載」即可直接下載）"
             } else {
                 "暫未抓到「$clean」磁鏈${errors.firstOrNull()?.let { "（$it）" }.orEmpty()}"
             }
@@ -306,7 +325,7 @@ fun MagnetSearchDialog(
     }
 
     LaunchedEffect(initialCode) {
-        if (initialCode.isNotBlank()) {
+        if (initialCode.isNotBlank() && initialTab == 0) {
             triggerSearch(initialCode, initialDetailUrl)
         }
     }
@@ -317,8 +336,8 @@ fun MagnetSearchDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.84f),
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.88f),
             shape = RoundedCornerShape(14.dp),
             color = ToolBg
         ) {
@@ -329,137 +348,214 @@ fun MagnetSearchDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Link, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
-                        Text("找磁鏈 · 多源磁力檢索", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ToolTextPrimary)
+                        Icon(Icons.Default.Download, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
+                        Text("找磁鏈 · 內置磁力下載器", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ToolTextPrimary)
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = { codeInput = it },
-                        placeholder = { Text("輸入番號，例如 IPZZ-965", fontSize = 13.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        enabled = !isLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                        onClick = { triggerSearch(codeInput, if (codeInput.equals(initialCode, true)) initialDetailUrl else "") }
-                    ) {
-                        Text(if (isLoading) "抓取中" else "搜磁鏈")
-                    }
-                }
-
-                if (quickCodes.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        quickCodes.take(10).forEach { qc ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ToolBlueSoft)
-                                    .clickable { triggerSearch(qc) }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(qc, color = ToolBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        0 to "磁鏈搜尋",
+                        1 to "內置下載 (${downloadTasks.size})"
+                    ).forEach { (idx, label) ->
+                        val selected = activeTab == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) ToolBlue else ToolSurface)
+                                .clickable { activeTab = idx }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color.White else ToolTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
 
-                if (isLoading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = ToolBlue, trackColor = ToolBlueSoft)
+                if (noticeText.isNotBlank()) {
+                    Text(noticeText, color = ToolGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
 
-                if (statusText.isNotBlank()) {
-                    Text(statusText, color = ToolTextSecondary, fontSize = 12.sp)
-                }
-                if (copiedNotice.isNotBlank()) {
-                    Text(copiedNotice, color = ToolGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
+                if (activeTab == 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it },
+                            placeholder = { Text("輸入番號，例如 IPZZ-965", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = !isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                            onClick = { triggerSearch(codeInput, if (codeInput.equals(initialCode, true)) initialDetailUrl else "") }
+                        ) {
+                            Text(if (isLoading) "抓取中" else "搜磁鏈")
+                        }
+                    }
 
-                if (items.isEmpty() && !isLoading) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("輸入任意番號即可即時抓取 JavBus / Sukebei 磁力連結", color = ToolTextSecondary, fontSize = 13.sp)
-                            if (codeInput.isNotBlank()) {
-                                OutlinedButton(onClick = {
-                                    val url = "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/${codeInput.trim().uppercase()}"
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }) {
-                                    Text("在瀏覽器查看原站磁鏈")
+                    if (quickCodes.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            quickCodes.take(10).forEach { qc ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ToolBlueSoft)
+                                        .clickable { triggerSearch(qc) }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(qc, color = ToolBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+
+                    if (isLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = ToolBlue, trackColor = ToolBlueSoft)
+                    }
+
+                    if (statusText.isNotBlank()) {
+                        Text(statusText, color = ToolTextSecondary, fontSize = 12.sp)
+                    }
+
+                    if (items.isEmpty() && !isLoading) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("輸入任意番號即可即時抓取磁鏈，並直接用內置 BT 引擎下載", color = ToolTextSecondary, fontSize = 13.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(items, key = { it.magnetUrl }) { mag ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ToolSurface)
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(mag.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ToolTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (mag.hasSubtitle) SmallTag("中字", ToolGreen, ToolGreenSoft)
+                                        if (mag.isHd) SmallTag("高清", ToolOrange, ToolOrangeSoft)
+                                        SmallTag(mag.source, ToolBlue, ToolBlueSoft)
+                                        if (mag.size.isNotBlank()) Text(mag.size, fontSize = 11.sp, color = ToolTextSecondary)
+                                        if (mag.seeders > 0) Text("做種 ${mag.seeders}", fontSize = 11.sp, color = ToolGreen)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                                            onClick = {
+                                                val res = TorrentDownloadManager.startDownload(context, mag.magnetUrl, mag.title)
+                                                res.fold(
+                                                    onSuccess = {
+                                                        noticeText = "已開始內置下載：${mag.title.take(26)}"
+                                                        activeTab = 1
+                                                    },
+                                                    onFailure = { err ->
+                                                        noticeText = "下載啟動失敗：${err.message}"
+                                                    }
+                                                )
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("內置下載", fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(mag.magnetUrl))
+                                                noticeText = "已複製磁鏈：${mag.title.take(26)}"
+                                            }
+                                        ) {
+                                            Text("複製磁鏈", fontSize = 12.sp)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(items, key = { it.magnetUrl }) { mag ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ToolSurface)
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(mag.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ToolTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (mag.hasSubtitle) {
-                                        SmallTag("中字", ToolGreen, ToolGreenSoft)
+                    // Tab 1: Built-in BitTorrent Download Manager
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = directMagnetInput,
+                            onValueChange = { directMagnetInput = it },
+                            placeholder = { Text("貼上 magnet:?xt=... 直接內置下載", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = directMagnetInput.trim().startsWith("magnet:", ignoreCase = true),
+                            colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                            onClick = {
+                                val raw = directMagnetInput.trim()
+                                val res = TorrentDownloadManager.startDownload(context, raw, "自訂磁力任務")
+                                res.fold(
+                                    onSuccess = {
+                                        directMagnetInput = ""
+                                        noticeText = "已加入內置下載佇列"
+                                    },
+                                    onFailure = { noticeText = "啟動失敗：${it.message}" }
+                                )
+                            }
+                        ) {
+                            Text("下載", fontSize = 12.sp)
+                        }
+                    }
+
+                    val dlDirPath = remember { TorrentDownloadManager.getDownloadDirectory(context).absolutePath }
+                    Text(
+                        text = "保存目錄：$dlDirPath",
+                        fontSize = 10.sp,
+                        color = ToolTextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (downloadTasks.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("暫無下載任務，請在「磁鏈搜尋」點擊「內置下載」或上方貼上磁鏈", color = ToolTextSecondary, fontSize = 12.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(downloadTasks, key = { it.infoHash }) { task ->
+                                TorrentTaskCard(
+                                    task = task,
+                                    onPause = { TorrentDownloadManager.pauseTask(context, task.infoHash) },
+                                    onResume = { TorrentDownloadManager.resumeTask(context, task.infoHash) },
+                                    onCopyPath = {
+                                        val videoFile = TorrentDownloadManager.findPlayableVideoFile(task)
+                                        val copyTarget = videoFile?.absolutePath ?: task.savePath
+                                        clipboard.setText(AnnotatedString(copyTarget))
+                                        noticeText = "已複製本地檔案路徑：$copyTarget"
+                                    },
+                                    onDelete = {
+                                        TorrentDownloadManager.removeTask(context, task.infoHash, deleteFiles = true)
+                                        noticeText = "已刪除任務及本地檔案"
                                     }
-                                    if (mag.isHd) {
-                                        SmallTag("高清", ToolOrange, ToolOrangeSoft)
-                                    }
-                                    SmallTag(mag.source, ToolBlue, ToolBlueSoft)
-                                    if (mag.size.isNotBlank()) {
-                                        Text(mag.size, fontSize = 11.sp, color = ToolTextSecondary)
-                                    }
-                                    if (mag.seeders > 0) {
-                                        Text("做種 ${mag.seeders}", fontSize = 11.sp, color = ToolGreen)
-                                    }
-                                    if (mag.date.isNotBlank()) {
-                                        Text(mag.date, fontSize = 10.sp, color = ToolTextSecondary)
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(mag.magnetUrl))
-                                            copiedNotice = "已複製磁鏈：${mag.title.take(28)}"
-                                        }
-                                    ) {
-                                        Text("複製磁鏈", fontSize = 12.sp)
-                                    }
-                                    OutlinedButton(
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mag.magnetUrl)))
-                                            }.onFailure {
-                                                clipboard.setText(AnnotatedString(mag.magnetUrl))
-                                                copiedNotice = "未檢測到 BT 下載器，已自動複製磁鏈到剪貼簿"
-                                            }
-                                        }
-                                    ) {
-                                        Text("打開下載器", fontSize = 12.sp)
-                                    }
-                                }
+                                )
                             }
                         }
                     }
@@ -469,6 +565,96 @@ fun MagnetSearchDialog(
     }
 }
 
+@Composable
+private fun TorrentTaskCard(
+    task: TorrentDownloadTask,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCopyPath: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val pct = (task.progress * 100f).coerceIn(0f, 100f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ToolSurface)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(task.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+        LinearProgressIndicator(
+            progress = { task.progress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+            color = if (task.isFinished) ToolGreen else ToolBlue,
+            trackColor = Color(0xFFE0E5EC)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (task.errorMessage.isNotBlank()) "錯誤：${task.errorMessage}" else task.stateText,
+                fontSize = 11.sp,
+                color = if (task.errorMessage.isNotBlank()) Color(0xFFD32F2F) else if (task.isFinished) ToolGreen else ToolBlue,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = String.format(java.util.Locale.US, "%.1f%%", pct),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = ToolTextPrimary
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val doneTxt = TorrentDownloadManager.formatBytes(task.totalDone)
+            val totalTxt = if (task.totalWanted > 0L) TorrentDownloadManager.formatBytes(task.totalWanted) else "計算中"
+            Text("$doneTxt / $totalTxt", fontSize = 11.sp, color = ToolTextSecondary)
+            if (!task.isFinished && !task.isPaused) {
+                Text("↓ ${TorrentDownloadManager.formatSpeed(task.downloadRate)}", fontSize = 11.sp, color = ToolGreen, fontWeight = FontWeight.Medium)
+                Text("${task.numPeers} 節點", fontSize = 11.sp, color = ToolTextSecondary)
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!task.isFinished) {
+                Button(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                    onClick = { if (task.isPaused) onResume() else onPause() }
+                ) {
+                    Text(if (task.isPaused) "繼續下載" else "暫停", fontSize = 12.sp)
+                }
+            } else {
+                Button(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ToolGreen, contentColor = Color.White),
+                    onClick = onCopyPath
+                ) {
+                    Text("複製檔案路徑", fontSize = 12.sp)
+                }
+            }
+            OutlinedButton(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                onClick = onDelete
+            ) {
+                Text("刪除", fontSize = 12.sp, color = Color(0xFFD32F2F))
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ImageRecognitionDialog(
     initialMode: String,
@@ -484,8 +670,43 @@ fun ImageRecognitionDialog(
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     var imageUrlInput by remember { mutableStateOf("") }
     var isRecognizing by remember { mutableStateOf(false) }
-    var result by remember {
-        mutableStateOf<ImageRecognitionResult?>(null)
+    var result by remember { mutableStateOf<ImageRecognitionResult?>(null) }
+
+    // In-app embedded WebView state (no external browser jumping!)
+    var activeWebUrl by remember { mutableStateOf<String?>(null) }
+    var activeEngineIndex by remember { mutableIntStateOf(0) }
+    var webLoadingProgress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pageScannedCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pageScannedActors by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val webFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        pendingFileCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        pendingFileCallback = null
+    }
+
+    fun openEngineInApp(links: List<com.example.avcatalog.data.ReverseSearchEngineLink>, idx: Int) {
+        val target = links.getOrNull(idx) ?: return
+        activeEngineIndex = idx
+        pageScannedCodes = emptyList()
+        pageScannedActors = emptyList()
+        activeWebUrl = target.url
+    }
+
+    fun scanWebViewForMatches(wv: WebView?) {
+        wv?.evaluateJavascript(
+            "(function(){ return (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 15000) : ''); })();"
+        ) { raw ->
+            if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+            val cleaned = raw.trim('"').replace("\\n", " ").replace("\\\"", "\"")
+            val codes = FeatureToolsFetcher.extractCodesFromText(cleaned).take(8)
+            val actors = resolver.findMentionedActresses(cleaned, limit = 6)
+            if (codes.isNotEmpty()) pageScannedCodes = codes
+            if (actors.isNotEmpty()) pageScannedActors = actors
+        }
     }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -495,13 +716,20 @@ fun ImageRecognitionDialog(
             pickedUri = uri
             scope.launch {
                 isRecognizing = true
-                result = FeatureToolsFetcher.recognizeFromImageUri(context, uri, selectedMode, resolver)
+                val res = FeatureToolsFetcher.recognizeFromImageUri(context, uri, selectedMode, resolver)
+                result = res
                 isRecognizing = false
+                // Auto-open built-in Yandex / visual search right inside the dialog when upload succeeds
+                if (res.uploadedImageUrl.startsWith("http") && res.detectedCodes.isEmpty() && res.detectedActors.isEmpty()) {
+                    val defaultIdx = 0 // Yandex (best for JAV screenshots & faces)
+                    openEngineInApp(res.engineLinks, defaultIdx)
+                }
             }
         }
     }
 
     val defaultLinks = remember { FeatureToolsFetcher.buildEngineLinks("") }
+    val currentLinks = result?.engineLinks ?: defaultLinks
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -509,233 +737,426 @@ fun ImageRecognitionDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.86f),
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(14.dp),
             color = ToolBg
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.ImageSearch, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
-                        Text("以圖識別中心（$selectedMode）", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ToolTextPrimary)
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    modes.forEach { m ->
-                        val active = m == selectedMode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (active) ToolBlue else ToolSurface)
-                                .clickable { selectedMode = m }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Text(m, color = if (active) Color.White else ToolTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            val webUrl = activeWebUrl
+            if (webUrl != null) {
+                DisposableEffect(Unit) {
+                    onDispose {
+                        runCatching {
+                            webViewRef?.stopLoading()
+                            webViewRef?.destroy()
                         }
+                        webViewRef = null
                     }
                 }
-
-                val modeTip = when (selectedMode) {
-                    "識演員" -> "選擇女優臉部截圖：將優先調用 XSList AV 人臉識別，並同步上傳至 Yandex / Google Lens 精準搜圖。"
-                    "識影片" -> "選擇影片精彩畫面截圖：自動識別文件名/畫面番號，並生成 Yandex / Google Lens / SauceNAO 直達結果。"
-                    else -> "選擇封面或劇情截圖：自動識別番號與演員，一鍵直達 Yandex 識片最強引擎與多站視覺搜尋。"
-                }
-                Text(modeTip, fontSize = 12.sp, color = ToolTextSecondary)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        enabled = !isRecognizing,
-                        colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                        onClick = { imagePicker.launch("image/*") },
-                        modifier = Modifier.weight(1f)
+                // Built-in In-App Visual Search Browser (never leaves the app!)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ToolBg)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (pickedUri == null) "從相冊選圖識別" else "重新選擇圖片")
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = imageUrlInput,
-                        onValueChange = { imageUrlInput = it },
-                        placeholder = { Text("或貼上圖片網址 https://...", fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        enabled = !isRecognizing && imageUrlInput.isNotBlank(),
-                        onClick = {
-                            scope.launch {
-                                isRecognizing = true
-                                result = FeatureToolsFetcher.recognizeFromImageUrl(imageUrlInput, selectedMode, resolver)
-                                isRecognizing = false
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { activeWebUrl = null },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回選圖", tint = ToolTextPrimary)
+                            }
+                            Text("內置以圖搜圖", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ToolTextPrimary)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { scanWebViewForMatches(webViewRef) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("掃描番號", color = ToolBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            IconButton(
+                                onClick = { webViewRef?.reload() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = ToolTextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary, modifier = Modifier.size(18.dp))
                             }
                         }
+                    }
+
+                    // Engine switcher strip inside built-in WebView
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("識別")
-                    }
-                }
-
-                if (isRecognizing) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(color = ToolBlue, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        Text("正在壓縮上傳圖片並執行人臉 / 番號識別...", fontSize = 12.sp, color = ToolBlue)
-                    }
-                }
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (pickedUri != null) {
-                        item {
+                        currentLinks.forEachIndexed { idx, link ->
+                            val selected = idx == activeEngineIndex
+                            val shortName = link.name.substringBefore(" ")
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(145.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(ToolSurface),
-                                contentAlignment = Alignment.Center
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) ToolBlue else ToolSurface)
+                                    .clickable { openEngineInApp(currentLinks, idx) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                AsyncImage(
-                                    model = pickedUri,
-                                    contentDescription = "已選圖片",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
+                                Text(
+                                    text = shortName,
+                                    color = if (selected) Color.White else ToolTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
                         }
                     }
 
-                    val res = result
-                    if (res != null) {
-                        item {
-                            Text(
-                                text = res.statusMessage,
-                                fontSize = 12.sp,
-                                color = if (res.detectedCodes.isNotEmpty() || res.detectedActors.isNotEmpty() || res.uploadedImageUrl.isNotBlank()) ToolBlue else ToolTextSecondary,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                    if (webLoadingProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { webLoadingProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = ToolBlue,
+                            trackColor = ToolBlueSoft
+                        )
+                    }
 
-                        if (res.detectedCodes.isNotEmpty()) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("識別到的番號（點擊立即站內檢索）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        res.detectedCodes.forEach { code ->
-                                            Button(
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                                                onClick = {
-                                                    onDismiss()
-                                                    onSearchKeyword(code)
-                                                }
-                                            ) {
-                                                Text(code, fontSize = 12.sp)
-                                            }
-                                        }
+                    AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val u = request?.url?.toString().orEmpty()
+                                        return !(u.startsWith("http://") || u.startsWith("https://"))
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        scanWebViewForMatches(view)
                                     }
                                 }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        webLoadingProgress = newProgress
+                                    }
+
+                                    override fun onShowFileChooser(
+                                        webView: WebView?,
+                                        filePathCallback: ValueCallback<Array<Uri>>?,
+                                        fileChooserParams: FileChooserParams?
+                                    ): Boolean {
+                                        val existing = pickedUri
+                                        if (existing != null && filePathCallback != null) {
+                                            filePathCallback.onReceiveValue(arrayOf(existing))
+                                            return true
+                                        }
+                                        pendingFileCallback?.onReceiveValue(null)
+                                        pendingFileCallback = filePathCallback
+                                        webFilePicker.launch("image/*")
+                                        return true
+                                    }
+                                }
+                                webViewRef = this
+                                loadUrl(webUrl)
+                            }
+                        },
+                        update = { wv ->
+                            webViewRef = wv
+                            if (wv.tag != webUrl) {
+                                wv.tag = webUrl
+                                wv.loadUrl(webUrl)
                             }
                         }
+                    )
 
-                        if (res.detectedActors.isNotEmpty()) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("識別到的演員（點擊立即搜她的作品）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
-                                    res.detectedActors.forEach { hit ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(ToolSurface)
-                                                .clickable {
-                                                    onDismiss()
-                                                    onSearchKeyword(hit.name)
-                                                }
-                                                .padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
-                                                    .background(ToolBlueSoft),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (hit.avatarUrl.startsWith("http")) {
-                                                    AsyncImage(
-                                                        model = hit.avatarUrl,
-                                                        contentDescription = hit.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                } else {
-                                                    Text(hit.name.take(1), color = ToolBlue, fontWeight = FontWeight.Bold)
-                                                }
+                    // Smart extracted codes & actresses bar right under the built-in browser
+                    val allCodes = (result?.detectedCodes.orEmpty() + pageScannedCodes).distinct()
+                    val allActors = (result?.detectedActors.orEmpty().map { it.name } + pageScannedActors).distinct()
+                    if (allCodes.isNotEmpty() || allActors.isNotEmpty()) {
+                        HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ToolSurface)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("已從頁面識別（點擊立即站內檢索入庫）：", fontSize = 11.sp, color = ToolTextSecondary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                allCodes.forEach { code ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ToolBlue)
+                                            .clickable {
+                                                onDismiss()
+                                                onSearchKeyword(code)
                                             }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(hit.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
-                                                if (hit.confidence.isNotBlank()) {
-                                                    Text(hit.confidence, fontSize = 11.sp, color = ToolTextSecondary)
-                                                }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(code, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                allActors.forEach { actor ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ToolBlueSoft)
+                                            .clickable {
+                                                onDismiss()
+                                                onSearchKeyword(actor)
                                             }
-                                            Text("搜作品 →", color = ToolBlue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(actor, color = ToolBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         }
                     }
+                }
+            } else {
+                // Step 1: Pick photo or paste URL
+                Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.ImageSearch, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
+                            Text("內置以圖識別（$selectedMode）", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ToolTextPrimary)
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
+                        }
+                    }
 
-                    val links = res?.engineLinks ?: defaultLinks
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (res?.uploadedImageUrl?.startsWith("http") == true) {
-                                    "以圖搜圖直達（圖片已自動帶入，點擊即出結果）"
-                                } else {
-                                    "多引擎視覺識別入口（選圖後自動帶圖跳轉）"
-                                },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ToolTextPrimary
-                            )
-                            links.forEach { link ->
-                                Row(
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        modes.forEach { m ->
+                            val active = m == selectedMode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) ToolBlue else ToolSurface)
+                                    .clickable { selectedMode = m }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(m, color = if (active) Color.White else ToolTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    val modeTip = when (selectedMode) {
+                        "識演員" -> "選取女優臉部截圖：優先調用 XSList 人臉識別，並可直接在內置視窗切換 Yandex / Google 檢索，全程不跳轉外部瀏覽器。"
+                        "識影片" -> "選取影片畫面截圖：自動上傳並在 App 內置視窗展示多引擎識片結果，自動提取頁面番號一鍵入庫。"
+                        else -> "選取封面或劇情截圖：全程在 App 內置以圖搜圖，支援 Yandex / Google / XSList / Bing / SauceNAO 自由切換。"
+                    }
+                    Text(modeTip, fontSize = 12.sp, color = ToolTextSecondary)
+
+                    Button(
+                        enabled = !isRecognizing,
+                        colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                        onClick = { imagePicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (pickedUri == null) "從相冊選圖並內置識別" else "重新選擇圖片")
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = imageUrlInput,
+                            onValueChange = { imageUrlInput = it },
+                            placeholder = { Text("或貼上圖片網址 https://...", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            enabled = !isRecognizing && imageUrlInput.isNotBlank(),
+                            onClick = {
+                                scope.launch {
+                                    isRecognizing = true
+                                    val res = FeatureToolsFetcher.recognizeFromImageUrl(imageUrlInput, selectedMode, resolver)
+                                    result = res
+                                    isRecognizing = false
+                                    if (res.uploadedImageUrl.startsWith("http")) {
+                                        openEngineInApp(res.engineLinks, 0)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("識別")
+                        }
+                    }
+
+                    if (isRecognizing) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(color = ToolBlue, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Text("正在壓縮上傳圖片並啟動內置識別...", fontSize = 12.sp, color = ToolBlue)
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (pickedUri != null) {
+                            item {
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(140.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .border(0.5.dp, ToolBorder, RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)))
+                                        .background(ToolSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = pickedUri,
+                                        contentDescription = "已選圖片",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+
+                        val res = result
+                        if (res != null) {
+                            item {
+                                Text(
+                                    text = res.statusMessage,
+                                    fontSize = 12.sp,
+                                    color = ToolBlue,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            if (res.detectedCodes.isNotEmpty()) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("識別到的番號（點擊立即站內檢索）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            res.detectedCodes.forEach { code ->
+                                                Button(
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                                                    onClick = {
+                                                        onDismiss()
+                                                        onSearchKeyword(code)
+                                                    }
+                                                ) {
+                                                    Text(code, fontSize = 12.sp)
+                                                }
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(link.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ToolTextPrimary)
-                                        SmallTag(link.badge, ToolBlue, ToolBlueSoft)
                                     }
-                                    Text("打開 →", color = ToolBlue, fontSize = 12.sp)
+                                }
+                            }
+
+                            if (res.detectedActors.isNotEmpty()) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("識別到的演員（點擊立即搜她的作品）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
+                                        res.detectedActors.forEach { hit ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(ToolSurface)
+                                                    .clickable {
+                                                        onDismiss()
+                                                        onSearchKeyword(hit.name)
+                                                    }
+                                                    .padding(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(ToolBlueSoft),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (hit.avatarUrl.startsWith("http")) {
+                                                        AsyncImage(
+                                                            model = hit.avatarUrl,
+                                                            contentDescription = hit.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    } else {
+                                                        Text(hit.name.take(1), color = ToolBlue, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(hit.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
+                                                    if (hit.confidence.isNotBlank()) {
+                                                        Text(hit.confidence, fontSize = 11.sp, color = ToolTextSecondary)
+                                                    }
+                                                }
+                                                Text("搜作品 →", color = ToolBlue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "內置視覺搜尋引擎（點擊直接在 App 內開啟結果，不跳轉外部）",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ToolTextPrimary
+                                )
+                                currentLinks.forEachIndexed { idx, link ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(0.5.dp, ToolBorder, RoundedCornerShape(8.dp))
+                                            .clickable { openEngineInApp(currentLinks, idx) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(link.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ToolTextPrimary)
+                                            SmallTag(link.badge, ToolBlue, ToolBlueSoft)
+                                        }
+                                        Text("內置開啟 →", color = ToolBlue, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }

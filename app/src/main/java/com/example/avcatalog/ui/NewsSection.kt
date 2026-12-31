@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +91,10 @@ fun NewsFeedPanel(
     isLoading: Boolean,
     updatedAt: String,
     statusNote: String,
+    newsQuery: String = "",
+    isSearchingNews: Boolean = false,
+    onNewsQueryChange: (String) -> Unit = {},
+    onSearchNewsOnline: (String) -> Unit = {},
     onSelectCategory: (String) -> Unit,
     onSelectSource: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -98,8 +106,108 @@ fun NewsFeedPanel(
     val visibleSources = remember(selectedCategoryId) {
         AvNewsFetcher.sourcesInCategory(selectedCategoryId)
     }
+    val hotNewsKeywords = listOf("新人", "巨乳", "排行", "引退", "三上悠亜", "瀬戸環奈", "河北彩伽")
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Dedicated News Search Bar (local instant filter + live multi-site search)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NewsSurface)
+                    .border(0.5.dp, NewsBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = NewsTextSecondary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                BasicTextField(
+                    value = newsQuery,
+                    onValueChange = onNewsQueryChange,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (newsQuery.isNotBlank()) onSearchNewsOnline(newsQuery)
+                    }),
+                    modifier = Modifier.weight(1f),
+                    textStyle = LocalTextStyle.current.copy(color = NewsTextPrimary, fontSize = 13.sp),
+                    decorationBox = { inner ->
+                        if (newsQuery.isEmpty()) {
+                            Text("搜尋資訊標題、番號、演員或關鍵詞...", color = NewsTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        inner()
+                    }
+                )
+                if (newsQuery.isNotEmpty()) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "清空資訊搜尋",
+                        tint = NewsTextSecondary,
+                        modifier = Modifier.size(15.dp).clickable { onNewsQueryChange("") }
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isSearchingNews) NewsSurface else NewsBlue)
+                    .clickable(enabled = !isSearchingNews && newsQuery.isNotBlank()) {
+                        onSearchNewsOnline(newsQuery)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = if (isSearchingNews) "搜尋中" else "搜全站",
+                    color = if (isSearchingNews) NewsTextSecondary else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (isSearchingNews) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = NewsBlue,
+                trackColor = Color(0xFFEBF2FE)
+            )
+        }
+
+        // Quick hot news keywords strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("熱搜:", color = NewsTextSecondary, fontSize = 11.sp)
+            hotNewsKeywords.forEach { kw ->
+                val active = newsQuery.equals(kw, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) Color(0xFFEBF2FE) else NewsSurface)
+                        .clickable {
+                            onNewsQueryChange(kw)
+                            onSearchNewsOnline(kw)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(kw, color = if (active) NewsBlue else NewsTextSecondary, fontSize = 11.sp)
+                }
+            }
+        }
+
         // Row 1: Category tabs (全部 / 業界情報 / 排行推薦 / 百科圖鑑 / 八卦娛樂) + Refresh button
         Row(
             modifier = Modifier
@@ -189,7 +297,9 @@ fun NewsFeedPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val infoText = when {
+                isSearchingNews -> "正在聯網搜尋全站「$newsQuery」相關資訊..."
                 isLoading -> "正在聚合 ${AvNewsFetcher.SOURCES.size} 大資訊站最新內容..."
+                newsQuery.isNotBlank() -> "資訊搜尋「$newsQuery」命中 ${articles.size} 條（點「搜全站」查更多）"
                 statusNote.isNotBlank() -> statusNote
                 updatedAt.isNotBlank() -> "當前顯示 ${articles.size} 條 · 更新：$updatedAt"
                 else -> "當前顯示 ${articles.size} 條資訊（點擊文章可讀全文並一鍵搜番號）"
@@ -215,7 +325,9 @@ fun NewsFeedPanel(
             ) {
                 Text(
                     text = when {
+                        isSearchingNews -> "正在各資訊站實時搜尋「$newsQuery」..."
                         isLoading -> "正在拉取 12 大分類資訊站內容..."
+                        newsQuery.isNotBlank() -> "本地暫無「$newsQuery」相關資訊，點擊下方「聯網搜全站」抓取"
                         activeSource != null -> "「${activeSource.name}」暫無抓取記錄，可刷新重試或直接打開原站"
                         else -> "當前分類暫無資訊，點擊刷新拉取最新內容"
                     },
@@ -223,24 +335,37 @@ fun NewsFeedPanel(
                     fontSize = 13.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onRefresh,
-                        enabled = !isLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
-                    ) {
-                        Text(if (isLoading) "拉取中..." else "立即刷新")
-                    }
-                    if (activeSource != null) {
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeSource.homeUrl)))
-                                }
-                            }
+                    if (newsQuery.isNotBlank()) {
+                        Button(
+                            onClick = { onSearchNewsOnline(newsQuery) },
+                            enabled = !isSearchingNews,
+                            colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
                         ) {
-                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("打開原站")
+                            Text(if (isSearchingNews) "搜尋中..." else "聯網搜「$newsQuery」")
+                        }
+                        OutlinedButton(onClick = { onNewsQueryChange("") }) {
+                            Text("清空搜尋")
+                        }
+                    } else {
+                        Button(
+                            onClick = onRefresh,
+                            enabled = !isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
+                        ) {
+                            Text(if (isLoading) "拉取中..." else "立即刷新")
+                        }
+                        if (activeSource != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeSource.homeUrl)))
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("打開原站")
+                            }
                         }
                     }
                 }

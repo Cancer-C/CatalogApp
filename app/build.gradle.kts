@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.avcatalog"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
         versionCode = project.findProperty("VERSION_CODE")?.toString()?.toIntOrNull() ?: 1
         versionName = project.findProperty("VERSION_NAME")?.toString() ?: "1.0.0"
@@ -49,6 +49,11 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.1")
+
+    val jlibtorrentVersion = "2.1.3.5"
+    implementation("com.frostwire:jlibtorrent:$jlibtorrentVersion")
+    implementation("com.frostwire:jlibtorrent-android-arm64:$jlibtorrentVersion")
+    implementation("com.frostwire:jlibtorrent-android-arm:$jlibtorrentVersion")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

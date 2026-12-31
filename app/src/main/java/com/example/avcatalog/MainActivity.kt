@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 var newsArticles by remember { mutableStateOf<List<NewsArticle>>(cachedNewsInit.first) }
                 var newsUpdatedAt by rememberSaveable { mutableStateOf(cachedNewsInit.second) }
                 var isLoadingNews by remember { mutableStateOf(false) }
+                var isSearchingNews by remember { mutableStateOf(false) }
                 var newsStatusNote by remember { mutableStateOf("") }
 
                 val refreshNews: () -> Unit = {
@@ -250,7 +251,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val searchNewsOnline: (String) -> Unit = { rawQuery ->
+                    val q = rawQuery.trim()
+                    if (q.isNotEmpty() && !isSearchingNews) {
+                        scope.launch {
+                            isSearchingNews = true
+                            newsStatusNote = "正在全站搜尋「$q」相關資訊..."
+                            val found = runCatching { AvNewsFetcher.searchNewsOnline(q) }.getOrDefault(emptyList())
+                            if (found.isNotEmpty()) {
+                                val merged = LinkedHashMap<String, NewsArticle>()
+                                found.forEach { merged[it.url] = it }
+                                newsArticles.forEach { if (!merged.containsKey(it.url)) merged[it.url] = it }
+                                newsArticles = merged.values.toList()
+                                newsStatusNote = "全站搜到 ${found.size} 條「$q」相關資訊"
+                            } else {
+                                newsStatusNote = "全站暫未發現更多「$q」相關新文章（已顯示本地篩選結果）"
+                            }
+                            isSearchingNews = false
+                        }
+                    }
+                }
+
                 LaunchedEffect(Unit) {
+                    com.example.avcatalog.data.TorrentDownloadManager.initIfNeeded(this@MainActivity)
                     refreshNews()
                     refreshCloudHub()
                 }
@@ -393,8 +416,10 @@ class MainActivity : ComponentActivity() {
                     newsArticles = newsArticles,
                     newsUpdatedAt = newsUpdatedAt,
                     isLoadingNews = isLoadingNews,
+                    isSearchingNews = isSearchingNews,
                     newsStatusNote = newsStatusNote,
-                    onRefreshNews = refreshNews
+                    onRefreshNews = refreshNews,
+                    onSearchNewsOnline = searchNewsOnline
                 )
             }
         }

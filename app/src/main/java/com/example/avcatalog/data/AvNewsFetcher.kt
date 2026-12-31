@@ -824,6 +824,43 @@ object AvNewsFetcher {
         )
     }
 
+    suspend fun searchNewsOnline(rawQuery: String): List<NewsArticle> = withContext(Dispatchers.IO) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+        val merged = LinkedHashMap<String, NewsArticle>()
+        val wpSources = SOURCES.filter { it.wpApiUrls.isNotEmpty() }
+        withTimeoutOrNull(14_000L) {
+            coroutineScope {
+                val jobs = wpSources.map { src ->
+                    async {
+                        val baseApi = src.wpApiUrls.first()
+                        val sep = if ('?' in baseApi) "&" else "?"
+                        val searchUrl = "$baseApi${sep}search=$enc"
+                        runCatching {
+                            val body = fetchTextAutoCharset(
+                                searchUrl,
+                                connectMs = 5_000,
+                                readMs = 8_000,
+                                cookie = src.cookie,
+                                desktopUa = true
+                            )
+                            if (body.trimStart().startsWith("[")) {
+                                parseWpPostsJson(body, src)
+                            } else {
+                                emptyList()
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                jobs.awaitAll().flatten().forEach { art ->
+                    if (!merged.containsKey(art.url)) merged[art.url] = art
+                }
+            }
+        }
+        interleaveAndSort(merged.values.toList())
+    }
+
     private fun interleaveAndSort(list: List<NewsArticle>): List<NewsArticle> {
         val bySource = SOURCES.map { src ->
             list.filter { it.sourceId == src.id }

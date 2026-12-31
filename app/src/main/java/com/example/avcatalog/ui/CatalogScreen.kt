@@ -150,8 +150,10 @@ fun CatalogScreen(
     newsArticles: List<NewsArticle> = emptyList(),
     newsUpdatedAt: String = "",
     isLoadingNews: Boolean = false,
+    isSearchingNews: Boolean = false,
     newsStatusNote: String = "",
-    onRefreshNews: () -> Unit = {}
+    onRefreshNews: () -> Unit = {},
+    onSearchNewsOnline: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -159,6 +161,7 @@ fun CatalogScreen(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchText by rememberSaveable { mutableStateOf("") }
+    var newsQuery by rememberSaveable { mutableStateOf("") }
 
     var homeSection by rememberSaveable { mutableStateOf("全部") }
     var followChip by rememberSaveable { mutableStateOf("字幕") }
@@ -192,21 +195,28 @@ fun CatalogScreen(
     var showAnnouncementDialog by remember { mutableStateOf(false) }
     var showLuckyDialog by remember { mutableStateOf(false) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
     var directoryExplorerTab by remember { mutableStateOf<String?>(null) }
 
     val queryMatcher = remember(searchText, aliasVersion) {
         nameResolver.buildLocalMatcher(searchText)
     }
+    val effectiveNewsQuery = remember(newsQuery, searchText) {
+        newsQuery.ifBlank { searchText }
+    }
+    val newsQueryMatcher = remember(effectiveNewsQuery, aliasVersion) {
+        nameResolver.buildLocalMatcher(effectiveNewsQuery)
+    }
     val advActorMatcher = remember(advFilter.actorFilter, aliasVersion) {
         if (advFilter.actorFilter == "不限") null else nameResolver.buildLocalMatcher(advFilter.actorFilter)
     }
 
-    val filteredNews = remember(newsArticles, selectedNewsCategoryId, selectedNewsSourceId, searchText, aliasVersion) {
+    val filteredNews = remember(newsArticles, selectedNewsCategoryId, selectedNewsSourceId, effectiveNewsQuery, aliasVersion) {
         newsArticles.filter { art ->
             val catOk = selectedNewsCategoryId == "all" || art.categoryId == selectedNewsCategoryId
             val srcOk = selectedNewsSourceId == "all" || art.sourceId == selectedNewsSourceId
-            val qOk = queryMatcher(
+            val qOk = newsQueryMatcher(
                 arrayOf(art.title, art.summary, art.sourceName, art.categoryName, art.extractedCodes.joinToString(" "))
             )
             catOk && srcOk && qOk
@@ -467,7 +477,10 @@ fun CatalogScreen(
                             "公告" -> showAnnouncementDialog = true
                             "手氣不錯" -> showLuckyDialog = true
                             "識片", "識演員", "識影片" -> imageRecognitionMode = label
-                            "找磁鏈" -> magnetDialogTarget = searchText.trim() to ""
+                            "找磁鏈" -> {
+                                magnetDialogInitialTab = 0
+                                magnetDialogTarget = searchText.trim() to ""
+                            }
                             "系列", "片商", "導演" -> directoryExplorerTab = label
                         }
                     },
@@ -483,8 +496,12 @@ fun CatalogScreen(
                     selectedNewsCategoryId = selectedNewsCategoryId,
                     selectedNewsSourceId = selectedNewsSourceId,
                     isLoadingNews = isLoadingNews,
+                    isSearchingNews = isSearchingNews,
+                    newsQuery = newsQuery,
                     newsUpdatedAt = newsUpdatedAt,
                     newsStatusNote = newsStatusNote,
+                    onNewsQueryChange = { newsQuery = it },
+                    onSearchNewsOnline = onSearchNewsOnline,
                     onSelectNewsCategory = { cat ->
                         selectedNewsCategoryId = cat
                         selectedNewsSourceId = "all"
@@ -666,6 +683,11 @@ fun CatalogScreen(
                     onExportJson = onExportJson,
                     onItemAction = { label ->
                         mineNotice = when (label) {
+                            "離線下載" -> {
+                                magnetDialogInitialTab = 1
+                                magnetDialogTarget = "" to ""
+                                ""
+                            }
                             "我的關注" -> {
                                 homeSection = "我的關注"
                                 selectedTab = 0
@@ -790,6 +812,7 @@ fun CatalogScreen(
                                 val targetCode = item.code
                                 val targetUrl = item.pageUrl
                                 detailItem = null
+                                magnetDialogInitialTab = 0
                                 magnetDialogTarget = targetCode to targetUrl
                             }
                         ) {
@@ -879,6 +902,7 @@ fun CatalogScreen(
                 detailItem = mv.toDetailItem()
             },
             onOpenMagnet = { mv ->
+                magnetDialogInitialTab = 0
                 magnetDialogTarget = mv.code to mv.detailUrl
             },
             onDismiss = { showLuckyDialog = false }
@@ -890,6 +914,7 @@ fun CatalogScreen(
             initialCode = initCode,
             initialDetailUrl = initUrl,
             quickCodes = allDiscoveryPool.map { it.code }.distinct().take(12),
+            initialTab = magnetDialogInitialTab,
             onDismiss = { magnetDialogTarget = null }
         )
     }
@@ -1598,8 +1623,12 @@ private fun HomeTabContent(
     selectedNewsCategoryId: String,
     selectedNewsSourceId: String,
     isLoadingNews: Boolean,
+    isSearchingNews: Boolean,
+    newsQuery: String,
     newsUpdatedAt: String,
     newsStatusNote: String,
+    onNewsQueryChange: (String) -> Unit,
+    onSearchNewsOnline: (String) -> Unit,
     onSelectNewsCategory: (String) -> Unit,
     onSelectNewsSource: (String) -> Unit,
     onRefreshNews: () -> Unit,
@@ -1713,6 +1742,10 @@ private fun HomeTabContent(
                     isLoading = isLoadingNews,
                     updatedAt = newsUpdatedAt,
                     statusNote = newsStatusNote,
+                    newsQuery = newsQuery,
+                    isSearchingNews = isSearchingNews,
+                    onNewsQueryChange = onNewsQueryChange,
+                    onSearchNewsOnline = onSearchNewsOnline,
                     onSelectCategory = onSelectNewsCategory,
                     onSelectSource = onSelectNewsSource,
                     onRefresh = onRefreshNews,
