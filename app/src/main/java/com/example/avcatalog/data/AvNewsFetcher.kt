@@ -1,0 +1,725 @@
+package com.example.avcatalog.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.Charset
+import java.util.concurrent.ConcurrentHashMap
+
+data class NewsSourceSpec(
+    val id: String,
+    val name: String,
+    val homeUrl: String,
+    val wpApiUrls: List<String> = emptyList(),
+    val rssUrls: List<String> = emptyList(),
+    val htmlUrls: List<String> = listOf(homeUrl)
+)
+
+data class NewsArticle(
+    val id: String,
+    val sourceId: String,
+    val sourceName: String,
+    val title: String,
+    val summary: String,
+    val url: String,
+    val coverUrl: String,
+    val publishedAt: String,
+    val extractedCodes: List<String> = emptyList()
+)
+
+data class NewsArticleDetail(
+    val url: String,
+    val paragraphs: List<String>,
+    val images: List<String>,
+    val extractedCodes: List<String>
+)
+
+data class NewsFeedResult(
+    val articles: List<NewsArticle>,
+    val updatedAt: String,
+    val sourceCounts: Map<String, Int>,
+    val errors: List<String> = emptyList()
+)
+
+object AvNewsFetcher {
+
+    const val REMOTE_NEWS_JSON_URL = "https://cancer-c.github.io/CatalogApp/news.json"
+
+    val SOURCES: List<NewsSourceSpec> = listOf(
+        NewsSourceSpec(
+            id = "avno1tw",
+            name = "AVNo1台灣",
+            homeUrl = "https://avno1tw.com/",
+            wpApiUrls = listOf("https://avno1tw.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf("https://avno1tw.com/feed/"),
+            htmlUrls = listOf("https://avno1tw.com/")
+        ),
+        NewsSourceSpec(
+            id = "playno1",
+            name = "PlayNo1",
+            homeUrl = "http://www.playno1.com/portal.php?mod=list&catid=3",
+            wpApiUrls = emptyList(),
+            rssUrls = listOf(
+                "http://www.playno1.com/portal.php?mod=rss&catid=3",
+                "https://www.playno1.com/portal.php?mod=rss&catid=3"
+            ),
+            htmlUrls = listOf(
+                "https://www.playno1.com/portal.php?mod=list&catid=3",
+                "http://www.playno1.com/portal.php?mod=list&catid=3"
+            )
+        ),
+        NewsSourceSpec(
+            id = "clickme",
+            name = "ClickMe R18",
+            homeUrl = "https://r18.clickme.net/",
+            wpApiUrls = emptyList(),
+            rssUrls = listOf(
+                "https://r18.clickme.net/rss",
+                "https://r18.clickme.net/feed"
+            ),
+            htmlUrls = listOf("https://r18.clickme.net/")
+        ),
+        NewsSourceSpec(
+            id = "idolblog",
+            name = "Idol-Blog",
+            homeUrl = "https://m.idol-blog.com/category/av-actress",
+            wpApiUrls = listOf("https://m.idol-blog.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://m.idol-blog.com/category/av-actress/feed/",
+                "https://m.idol-blog.com/feed/"
+            ),
+            htmlUrls = listOf("https://m.idol-blog.com/category/av-actress")
+        ),
+        NewsSourceSpec(
+            id = "avshuju",
+            name = "AV数据",
+            homeUrl = "https://avshuju.com/",
+            wpApiUrls = listOf("https://avshuju.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf("https://avshuju.com/feed/"),
+            htmlUrls = listOf("https://avshuju.com/")
+        )
+    )
+
+    private const val PREFS_NAME = "av_news_cache_prefs"
+    private const val KEY_ARTICLES_JSON = "cached_articles_v1"
+    private const val KEY_UPDATED_AT = "cached_updated_at_v1"
+
+    private val codeRegex = Regex("""\b([A-Z]{2,6}-\d{2,5})\b""", RegexOption.IGNORE_CASE)
+    private val dateRegex = Regex("""\b((?:19|20)\d{2})[-/.年](0?[1-9]|1[0-2])[-/.月](0?[1-9]|[12]\d|3[01])""")
+    private val metaCharsetRegex = Regex("""charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
+    private val detailCache = ConcurrentHashMap<String, NewsArticleDetail>()
+
+    fun extractCodesFromText(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        return codeRegex.findAll(text.uppercase())
+            .map { it.groupValues[1] }
+            .filter { JavBusFetcher.isLikelyJavCode(it) }
+            .distinct()
+            .take(8)
+            .toList()
+    }
+
+    fun normalizeDateText(raw: String): String {
+        val m = dateRegex.find(raw) ?: return ""
+        val y = m.groupValues[1]
+        val mo = m.groupValues[2].padStart(2, '0')
+        val d = m.groupValues[3].padStart(2, '0')
+        return "$y-$mo-$d"
+    }
+
+    fun loadCachedArticles(context: Context): Pair<List<NewsArticle>, String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_ARTICLES_JSON, null) ?: return emptyList<NewsArticle>() to ""
+        val updatedAt = prefs.getString(KEY_UPDATED_AT, "").orEmpty()
+        return parseNewsJson(raw) to updatedAt
+    }
+
+    private fun saveCachedArticles(context: Context, articles: List<NewsArticle>, updatedAt: String) {
+        if (articles.isEmpty()) return
+        val arr = JSONArray()
+        for (a in articles.take(150)) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("sourceId", a.sourceId)
+                    put("sourceName", a.sourceName)
+                    put("title", a.title)
+                    put("summary", a.summary)
+                    put("url", a.url)
+                    put("coverUrl", a.coverUrl)
+                    put("publishedAt", a.publishedAt)
+                    put("codes", JSONArray(a.extractedCodes))
+                }
+            )
+        }
+        val root = JSONObject().apply {
+            put("updatedAt", updatedAt)
+            put("articles", arr)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ARTICLES_JSON, root.toString())
+            .putString(KEY_UPDATED_AT, updatedAt)
+            .apply()
+    }
+
+    fun parseNewsJson(raw: String): List<NewsArticle> {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("articles") ?: return emptyList()
+        val out = ArrayList<NewsArticle>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val title = obj.optString("title").trim()
+            val url = obj.optString("url").trim()
+            if (title.isEmpty() || !url.startsWith("http")) continue
+            val sourceId = obj.optString("sourceId").trim()
+            val sourceName = obj.optString("sourceName").trim().ifBlank {
+                SOURCES.firstOrNull { it.id == sourceId }?.name ?: sourceId
+            }
+            val summary = obj.optString("summary").trim()
+            val codesArr = obj.optJSONArray("codes")
+            val codes = if (codesArr != null && codesArr.length() > 0) {
+                buildList {
+                    for (j in 0 until codesArr.length()) {
+                        val c = codesArr.optString(j).trim().uppercase()
+                        if (c.isNotEmpty() && JavBusFetcher.isLikelyJavCode(c)) add(c)
+                    }
+                }
+            } else {
+                extractCodesFromText("$title $summary")
+            }
+            out += NewsArticle(
+                id = obj.optString("id").ifBlank { "${sourceId}_${url.hashCode()}" },
+                sourceId = sourceId,
+                sourceName = sourceName,
+                title = title,
+                summary = summary,
+                url = url,
+                coverUrl = obj.optString("coverUrl").trim(),
+                publishedAt = normalizeDateText(obj.optString("publishedAt")),
+                extractedCodes = codes
+            )
+        }
+        return out
+    }
+
+    fun parseWpPostsJson(rawJson: String, source: NewsSourceSpec): List<NewsArticle> {
+        val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<NewsArticle>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val link = obj.optString("link").trim()
+            val titleHtml = obj.optJSONObject("title")?.optString("rendered").orEmpty()
+            val title = Jsoup.parse(titleHtml).text().trim()
+            if (title.isEmpty() || !link.startsWith("http")) continue
+
+            val excerptHtml = obj.optJSONObject("excerpt")?.optString("rendered").orEmpty()
+            val contentHtml = obj.optJSONObject("content")?.optString("rendered").orEmpty()
+            val summary = Jsoup.parse(excerptHtml.ifBlank { contentHtml }).text()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(180)
+
+            var cover = ""
+            val embedded = obj.optJSONObject("_embedded")
+            val mediaArr = embedded?.optJSONArray("wp:featuredmedia")
+            if (mediaArr != null && mediaArr.length() > 0) {
+                val mediaObj = mediaArr.optJSONObject(0)
+                cover = mediaObj?.optString("source_url").orEmpty().trim()
+            }
+            if (cover.isEmpty() && contentHtml.isNotBlank()) {
+                cover = extractFirstValidImage(Jsoup.parse(contentHtml, link))
+            }
+
+            val date = normalizeDateText(obj.optString("date"))
+            out += NewsArticle(
+                id = "${source.id}_${obj.optLong("id", link.hashCode().toLong())}",
+                sourceId = source.id,
+                sourceName = source.name,
+                title = title,
+                summary = summary,
+                url = link,
+                coverUrl = cover,
+                publishedAt = date,
+                extractedCodes = extractCodesFromText("$title $summary")
+            )
+        }
+        return out
+    }
+
+    fun parseRssXml(xml: String, source: NewsSourceSpec): List<NewsArticle> {
+        val doc = Jsoup.parse(xml, source.homeUrl, Parser.xmlParser())
+        val items = doc.select("item, entry")
+        val out = mutableListOf<NewsArticle>()
+        val seen = LinkedHashSet<String>()
+
+        for (item in items) {
+            val title = Jsoup.parse(item.selectFirst("title")?.text().orEmpty()).text().trim()
+            val link = item.selectFirst("link")?.let { el ->
+                el.attr("href").ifBlank { el.text() }
+            }.orEmpty().trim()
+            if (title.length < 4 || !link.startsWith("http") || !seen.add(link)) continue
+
+            val descRaw = item.selectFirst("content|encoded, description, summary, content")?.text().orEmpty()
+            val descDoc = Jsoup.parse(descRaw, link)
+            val summary = descDoc.text().replace(Regex("\\s+"), " ").trim().take(180)
+
+            val cover = listOf(
+                item.selectFirst("media|thumbnail, media|content, enclosure[type^=image]")?.attr("url").orEmpty(),
+                item.selectFirst("enclosure")?.attr("url").orEmpty(),
+                extractFirstValidImage(descDoc)
+            ).firstOrNull { isValidNewsImage(it) }.orEmpty()
+
+            val dateRaw = item.selectFirst("pubDate, published, updated, dc|date")?.text().orEmpty()
+            val date = normalizeDateText(dateRaw).ifBlank { parseRfc822Date(dateRaw) }
+
+            out += NewsArticle(
+                id = "${source.id}_${link.hashCode()}",
+                sourceId = source.id,
+                sourceName = source.name,
+                title = title,
+                summary = summary,
+                url = link,
+                coverUrl = cover,
+                publishedAt = date,
+                extractedCodes = extractCodesFromText("$title $summary")
+            )
+            if (out.size >= 20) break
+        }
+        return out
+    }
+
+    fun parseHtmlList(html: String, baseUrl: String, source: NewsSourceSpec): List<NewsArticle> {
+        val doc = Jsoup.parse(html, baseUrl)
+        val out = mutableListOf<NewsArticle>()
+        val seenUrls = LinkedHashSet<String>()
+
+        val containerSelectors = when (source.id) {
+            "playno1" -> listOf(
+                ".xld dl",
+                ".bm_c .bbda",
+                "dl.bbda",
+                ".portal_list li",
+                "article"
+            )
+            "clickme" -> listOf(
+                "article",
+                ".article-item",
+                ".list-item",
+                ".post-item",
+                ".card",
+                "div.item"
+            )
+            else -> listOf(
+                "article",
+                ".post",
+                ".entry",
+                ".article-item",
+                ".post-item",
+                ".list-item",
+                ".news-item",
+                ".blog-post"
+            )
+        }
+
+        val containers = containerSelectors.asSequence()
+            .map { doc.select(it) }
+            .firstOrNull { it.size >= 2 }
+            ?: emptyList()
+
+        for (box in containers) {
+            val anchor = box.selectFirst(
+                "dt.xs2 a[href], h2 a[href], h3 a[href], .entry-title a[href], .post-title a[href], .title a[href], a[href*=article-], a[href*=mod=view], a[href]"
+            ) ?: continue
+            val href = anchor.absUrl("href").trim()
+            if (!isArticleUrl(href, source) || !seenUrls.add(href)) continue
+
+            val title = listOf(
+                anchor.attr("title").trim(),
+                anchor.text().trim(),
+                box.selectFirst("h2, h3, dt.xs2, .title")?.text().orEmpty().trim()
+            ).firstOrNull { it.length >= 4 }.orEmpty().replace(Regex("\\s+"), " ").trim()
+            if (title.length < 4) continue
+
+            val summary = listOf(
+                box.selectFirst("dd.xs2, .entry-summary, .entry-content, .excerpt, .summary, .desc, p")?.text().orEmpty()
+            ).firstOrNull { it.isNotBlank() && it.trim() != title }.orEmpty()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(180)
+
+            val cover = extractFirstValidImage(box)
+            val date = normalizeDateText(
+                listOf(
+                    box.selectFirst("time")?.attr("datetime").orEmpty(),
+                    box.selectFirst("time, .date, .time, .meta, .xg1, span.xg1")?.text().orEmpty(),
+                    box.text()
+                ).joinToString(" ")
+            )
+
+            out += NewsArticle(
+                id = "${source.id}_${href.hashCode()}",
+                sourceId = source.id,
+                sourceName = source.name,
+                title = title,
+                summary = summary,
+                url = href,
+                coverUrl = cover,
+                publishedAt = date,
+                extractedCodes = extractCodesFromText("$title $summary")
+            )
+            if (out.size >= 20) break
+        }
+
+        // Generic anchor fallback if structured containers didn't match
+        if (out.isEmpty()) {
+            val links = doc.select("a[href]")
+            for (a in links) {
+                val href = a.absUrl("href").trim()
+                if (!isArticleUrl(href, source) || !seenUrls.add(href)) continue
+                val title = a.attr("title").ifBlank { a.text() }.replace(Regex("\\s+"), " ").trim()
+                if (title.length < 6 || title.length > 140) continue
+                val parent = a.parent()
+                val cover = extractFirstValidImage(a).ifBlank {
+                    if (parent != null) extractFirstValidImage(parent) else ""
+                }
+                val date = normalizeDateText(parent?.text().orEmpty())
+                out += NewsArticle(
+                    id = "${source.id}_${href.hashCode()}",
+                    sourceId = source.id,
+                    sourceName = source.name,
+                    title = title,
+                    summary = "",
+                    url = href,
+                    coverUrl = cover,
+                    publishedAt = date,
+                    extractedCodes = extractCodesFromText(title)
+                )
+                if (out.size >= 15) break
+            }
+        }
+        return out
+    }
+
+    private fun isArticleUrl(url: String, source: NewsSourceSpec): Boolean {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        val low = url.lowercase()
+        if (low == source.homeUrl.lowercase() || low == "${source.homeUrl.lowercase()}/") return false
+        if (low.contains("#") || low.contains("javascript:") || low.contains("/tag/") ||
+            low.contains("/page/") || low.contains("/author/") || low.contains("/wp-login") ||
+            low.contains("mod=list") || low.contains("member.php") || low.contains("search.php")
+        ) {
+            return false
+        }
+        val sourceHost = runCatching { URL(source.homeUrl).host.lowercase().removePrefix("www.").removePrefix("m.") }.getOrDefault("")
+        val linkHost = runCatching { URL(url).host.lowercase().removePrefix("www.").removePrefix("m.") }.getOrDefault("")
+        if (sourceHost.isNotEmpty() && linkHost != sourceHost && !linkHost.endsWith(".$sourceHost")) {
+            return false
+        }
+        return when (source.id) {
+            "playno1" -> low.contains("article-") || low.contains("mod=view")
+            "clickme" -> low.contains("/r/") || low.contains("/c/") || low.contains("/article") || Regex("""/\d{4,}""").containsMatchIn(low)
+            else -> {
+                val path = runCatching { URL(url).path.trim('/') }.getOrDefault("")
+                path.isNotEmpty() && !path.startsWith("category/")
+            }
+        }
+    }
+
+    private fun extractFirstValidImage(element: org.jsoup.nodes.Element): String {
+        val imgs = element.select("img")
+        for (img in imgs) {
+            val candidates = listOf(
+                img.absUrl("data-src"),
+                img.absUrl("data-original"),
+                img.absUrl("data-lazy-src"),
+                img.absUrl("data-actualsrc"),
+                img.absUrl("src")
+            )
+            val hit = candidates.firstOrNull { isValidNewsImage(it) }
+            if (hit != null) return hit
+        }
+        return ""
+    }
+
+    private fun isValidNewsImage(raw: String): Boolean {
+        val u = raw.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return false
+        val low = u.lowercase()
+        if (low.endsWith(".svg") || low.endsWith(".ico") || low.contains("gravatar") ||
+            low.contains("avatar") || low.contains("emoji") || low.contains("logo") ||
+            low.contains("smiley") || low.contains("loading") || low.contains("pixel") ||
+            low.contains("blank.gif") || low.contains("spacer")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun parseRfc822Date(raw: String): String {
+        val months = mapOf(
+            "jan" to "01", "feb" to "02", "mar" to "03", "apr" to "04",
+            "may" to "05", "jun" to "06", "jul" to "07", "aug" to "08",
+            "sep" to "09", "oct" to "10", "nov" to "11", "dec" to "12"
+        )
+        val m = Regex("""(\d{1,2})\s+([A-Za-z]{3})\s+((?:19|20)\d{2})""").find(raw) ?: return ""
+        val day = m.groupValues[1].padStart(2, '0')
+        val mon = months[m.groupValues[2].lowercase()] ?: return ""
+        val year = m.groupValues[3]
+        return "$year-$mon-$day"
+    }
+
+    private fun fetchSourceLive(source: NewsSourceSpec): Pair<List<NewsArticle>, String?> {
+        val errors = mutableListOf<String>()
+
+        // 1. WordPress JSON API (cleanest metadata + featured image)
+        for (wpUrl in source.wpApiUrls) {
+            val res = runCatching { fetchTextAutoCharset(wpUrl, connectMs = 6_000, readMs = 8_000) }
+            res.onSuccess { body ->
+                val list = parseWpPostsJson(body, source)
+                if (list.isNotEmpty()) return list to null
+            }.onFailure { errors += it.message.orEmpty() }
+        }
+
+        // 2. RSS / Atom XML feed
+        for (rssUrl in source.rssUrls) {
+            val res = runCatching { fetchTextAutoCharset(rssUrl, connectMs = 6_000, readMs = 8_000) }
+            res.onSuccess { body ->
+                if (body.contains("<rss", ignoreCase = true) || body.contains("<feed", ignoreCase = true) || body.contains("<item", ignoreCase = true)) {
+                    val list = parseRssXml(body, source)
+                    if (list.isNotEmpty()) return list to null
+                }
+            }.onFailure { errors += it.message.orEmpty() }
+        }
+
+        // 3. Direct HTML list parsing
+        for (htmlUrl in source.htmlUrls) {
+            val res = runCatching { fetchTextAutoCharset(htmlUrl, connectMs = 7_000, readMs = 10_000) }
+            res.onSuccess { body ->
+                val list = parseHtmlList(body, htmlUrl, source)
+                if (list.isNotEmpty()) return list to null
+            }.onFailure { errors += it.message.orEmpty() }
+        }
+
+        return emptyList<NewsArticle>() to errors.firstOrNull { it.isNotBlank() }
+    }
+
+    suspend fun fetchAllNews(context: Context): NewsFeedResult = withContext(Dispatchers.IO) {
+        val mergedByUrl = LinkedHashMap<String, NewsArticle>()
+        val errors = mutableListOf<String>()
+        var remoteUpdatedAt = ""
+
+        withTimeoutOrNull(16_000L) {
+            coroutineScope {
+                val remoteJob = async {
+                    runCatching {
+                        val raw = fetchTextAutoCharset(REMOTE_NEWS_JSON_URL, connectMs = 6_000, readMs = 8_000)
+                        val updated = runCatching { JSONObject(raw).optString("updatedAt") }.getOrDefault("")
+                        parseNewsJson(raw) to updated
+                    }
+                }
+                val liveJobs = SOURCES.map { src ->
+                    async { src to runCatching { fetchSourceLive(src) } }
+                }
+
+                // Prefer live-fetched articles first, then backfill from pre-aggregated GitHub Pages news.json
+                val liveResults = liveJobs.awaitAll()
+                for ((src, res) in liveResults) {
+                    res.fold(
+                        onSuccess = { (items, err) ->
+                            items.forEach { a -> mergedByUrl[a.url] = a }
+                            if (items.isEmpty() && !err.isNullOrBlank()) {
+                                errors += "${src.name}: $err"
+                            }
+                        },
+                        onFailure = { err ->
+                            errors += "${src.name}: ${err.message}"
+                        }
+                    )
+                }
+
+                remoteJob.await().onSuccess { (remoteItems, updated) ->
+                    remoteUpdatedAt = updated
+                    remoteItems.forEach { a ->
+                        if (!mergedByUrl.containsKey(a.url)) {
+                            mergedByUrl[a.url] = a
+                        }
+                    }
+                }
+            }
+        }
+
+        val sorted = interleaveAndSort(mergedByUrl.values.toList())
+        val finalUpdatedAt = remoteUpdatedAt.ifBlank {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        }
+        if (sorted.isNotEmpty()) {
+            saveCachedArticles(context, sorted, finalUpdatedAt)
+        }
+        val counts = sorted.groupingBy { it.sourceId }.eachCount()
+        NewsFeedResult(
+            articles = sorted,
+            updatedAt = finalUpdatedAt,
+            sourceCounts = counts,
+            errors = errors
+        )
+    }
+
+    private fun interleaveAndSort(list: List<NewsArticle>): List<NewsArticle> {
+        // Group by source, sort each source by date desc, then round-robin interleave top items
+        // so all 5 news sites appear balanced near the top when viewing "全部"
+        val bySource = SOURCES.map { src ->
+            list.filter { it.sourceId == src.id }
+                .sortedByDescending { it.publishedAt.ifBlank { "0000-00-00" } }
+        }.filter { it.isNotEmpty() }
+
+        val knownIds = SOURCES.map { it.id }.toSet()
+        val others = list.filter { it.sourceId !in knownIds }
+
+        val interleaved = ArrayList<NewsArticle>(list.size)
+        val maxLen = bySource.maxOfOrNull { it.size } ?: 0
+        for (idx in 0 until maxLen) {
+            val layer = bySource.mapNotNull { it.getOrNull(idx) }
+                .sortedByDescending { it.publishedAt.ifBlank { "0000-00-00" } }
+            interleaved.addAll(layer)
+        }
+        interleaved.addAll(others)
+        return interleaved
+    }
+
+    fun getCachedArticleDetail(url: String): NewsArticleDetail? = detailCache[url.trim()]
+
+    suspend fun fetchArticleDetail(article: NewsArticle): NewsArticleDetail = withContext(Dispatchers.IO) {
+        detailCache[article.url]?.let { return@withContext it }
+
+        val html = runCatching {
+            fetchTextAutoCharset(article.url, connectMs = 7_000, readMs = 10_000)
+        }.getOrDefault("")
+
+        if (html.isBlank()) {
+            return@withContext NewsArticleDetail(
+                url = article.url,
+                paragraphs = listOfNotNull(article.summary.takeIf { it.isNotBlank() }),
+                images = listOfNotNull(article.coverUrl.takeIf { it.isNotBlank() }),
+                extractedCodes = article.extractedCodes
+            )
+        }
+
+        val detail = parseArticleDetailHtml(html, article)
+        if (detail.paragraphs.isNotEmpty() || detail.images.isNotEmpty()) {
+            detailCache[article.url] = detail
+        }
+        detail
+    }
+
+    fun parseArticleDetailHtml(html: String, article: NewsArticle): NewsArticleDetail {
+        val doc = Jsoup.parse(html, article.url)
+        doc.select("script, style, nav, header, footer, aside, .sidebar, .related, .comments, #comments, .share, .ad, .ads").remove()
+
+        val contentRoot = listOf(
+            ".entry-content",
+            ".post-content",
+            ".article-content",
+            "#article_content",
+            "td#article_content",
+            ".t_f",
+            "article .content",
+            "article",
+            "main"
+        ).asSequence()
+            .mapNotNull { doc.selectFirst(it) }
+            .firstOrNull { it.text().trim().length >= 40 }
+            ?: doc.body()
+
+        val paragraphs = mutableListOf<String>()
+        val seenText = HashSet<String>()
+        val pNodes = contentRoot?.select("p, h2, h3, li, div.p").orEmpty()
+        for (node in pNodes) {
+            val txt = node.text().replace(Regex("\\s+"), " ").trim()
+            if (txt.length >= 8 && seenText.add(txt)) {
+                paragraphs += txt
+                if (paragraphs.size >= 35) break
+            }
+        }
+        if (paragraphs.isEmpty()) {
+            val fallbackText = contentRoot?.text().orEmpty().replace(Regex("\\s+"), " ").trim()
+            if (fallbackText.isNotBlank()) {
+                paragraphs += fallbackText.take(1500)
+            } else if (article.summary.isNotBlank()) {
+                paragraphs += article.summary
+            }
+        }
+
+        val images = LinkedHashSet<String>()
+        if (article.coverUrl.isNotBlank() && isValidNewsImage(article.coverUrl)) {
+            images += article.coverUrl
+        }
+        contentRoot?.select("img")?.forEach { img ->
+            val src = listOf(
+                img.absUrl("data-src"),
+                img.absUrl("data-original"),
+                img.absUrl("data-lazy-src"),
+                img.absUrl("src")
+            ).firstOrNull { isValidNewsImage(it) }
+            if (src != null && images.size < 12) {
+                images += src
+            }
+        }
+
+        val allText = buildString {
+            append(article.title).append(' ')
+            append(article.summary).append(' ')
+            paragraphs.forEach { append(it).append(' ') }
+        }
+        val codes = (article.extractedCodes + extractCodesFromText(allText)).distinct().take(10)
+
+        return NewsArticleDetail(
+            url = article.url,
+            paragraphs = paragraphs,
+            images = images.toList(),
+            extractedCodes = codes
+        )
+    }
+
+    private fun fetchTextAutoCharset(urlStr: String, connectMs: Int = 7_000, readMs: Int = 10_000): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = connectMs
+            readTimeout = readMs
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "application/json,application/rss+xml,application/xml,text/html,*/*;q=0.8")
+            setRequestProperty("Accept-Language", "zh-TW,zh-CN;q=0.9,ja;q=0.8,en;q=0.7")
+        }
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) error("HTTP $code")
+
+            val headerCharset = conn.contentType?.let { ct ->
+                metaCharsetRegex.find(ct)?.groupValues?.getOrNull(1)
+            }
+            val sniffAscii = String(bytes, 0, minOf(bytes.size, 2048), Charsets.ISO_8859_1)
+            val metaCharset = metaCharsetRegex.find(sniffAscii)?.groupValues?.getOrNull(1)
+            val charsetName = (headerCharset ?: metaCharset ?: "UTF-8").trim()
+            val charset = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
+            return String(bytes, charset)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,8 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
+import com.example.avcatalog.data.AvNewsFetcher
 import com.example.avcatalog.data.CatalogDao
 import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.ScriptConverter
 import com.example.avcatalog.data.SearchBundle
@@ -100,6 +103,42 @@ class MainActivity : ComponentActivity() {
                 var rankingsByKey by remember { mutableStateOf(emptyBoards) }
                 var rankingsUpdatedAt by rememberSaveable { mutableStateOf("") }
                 val rankingsUrl = "https://cancer-c.github.io/CatalogApp/rankings.json"
+
+                val cachedNewsInit = remember { AvNewsFetcher.loadCachedArticles(this@MainActivity) }
+                var newsArticles by remember { mutableStateOf<List<NewsArticle>>(cachedNewsInit.first) }
+                var newsUpdatedAt by rememberSaveable { mutableStateOf(cachedNewsInit.second) }
+                var isLoadingNews by remember { mutableStateOf(false) }
+                var newsStatusNote by remember { mutableStateOf("") }
+
+                val refreshNews: () -> Unit = {
+                    if (!isLoadingNews) {
+                        scope.launch {
+                            isLoadingNews = true
+                            newsStatusNote = ""
+                            val res = runCatching { AvNewsFetcher.fetchAllNews(this@MainActivity) }
+                            res.fold(
+                                onSuccess = { feed ->
+                                    if (feed.articles.isNotEmpty()) {
+                                        newsArticles = feed.articles
+                                        newsUpdatedAt = feed.updatedAt
+                                        val activeSources = feed.sourceCounts.count { it.value > 0 }
+                                        newsStatusNote = "已聚合 $activeSources/5 站 共 ${feed.articles.size} 條 · ${feed.updatedAt}"
+                                    } else {
+                                        newsStatusNote = "暫未拉取到資訊：${feed.errors.firstOrNull().orEmpty()}"
+                                    }
+                                },
+                                onFailure = { err ->
+                                    newsStatusNote = "資訊刷新失敗：${err.message}"
+                                }
+                            )
+                            isLoadingNews = false
+                        }
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    refreshNews()
+                }
 
                 val syncStatsFromUrl: (String) -> Unit = { targetUrl ->
                     scope.launch {
@@ -218,7 +257,12 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    }
+                    },
+                    newsArticles = newsArticles,
+                    newsUpdatedAt = newsUpdatedAt,
+                    isLoadingNews = isLoadingNews,
+                    newsStatusNote = newsStatusNote,
+                    onRefreshNews = refreshNews
                 )
             }
         }

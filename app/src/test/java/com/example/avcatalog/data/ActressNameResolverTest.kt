@@ -198,4 +198,55 @@ class ActressNameResolverTest {
             JavBusFetcher.stripTrailingMeta("桜空もも9thベスト 宝石 10タイトル8時間 高清 IDBD-985 / 2025-09-25", "IDBD-985")
         )
     }
+
+    @Test
+    fun avNewsFetcherParsesAllFiveSourceFormatsAndDetectsActressesAndCodes() {
+        assertEquals(5, AvNewsFetcher.SOURCES.size)
+
+        val wpJson = """
+            [
+              {
+                "id": 101,
+                "date": "2026-12-30T10:00:00",
+                "link": "https://avno1tw.com/2026/12/sakura-momo-new/",
+                "title": {"rendered": "桜空もも 最新作品 IPZZ-965 情報公開"},
+                "excerpt": {"rendered": "<p>超人氣女優櫻空桃推出新作 IPZZ-965，完整劇照與發行日期曝光。</p>"},
+                "_embedded": {
+                  "wp:featuredmedia": [{"source_url": "https://avno1tw.com/wp-content/uploads/cover.jpg"}]
+                }
+              }
+            ]
+        """.trimIndent()
+        val avno1 = AvNewsFetcher.SOURCES.first { it.id == "avno1tw" }
+        val wpArticles = AvNewsFetcher.parseWpPostsJson(wpJson, avno1)
+        assertEquals(1, wpArticles.size)
+        assertEquals("2026-12-30", wpArticles[0].publishedAt)
+        assertEquals("https://avno1tw.com/wp-content/uploads/cover.jpg", wpArticles[0].coverUrl)
+        assertTrue("IPZZ-965" in wpArticles[0].extractedCodes)
+
+        val mentioned = engine.findMentionedActresses("${wpArticles[0].title} ${wpArticles[0].summary}")
+        assertTrue("桜空もも" in mentioned)
+
+        val playno1 = AvNewsFetcher.SOURCES.first { it.id == "playno1" }
+        val discuzHtml = """
+            <html><body>
+              <div class="xld">
+                <dl class="bbda cl">
+                  <dt class="xs2"><a href="article-55667-1.html">新人瀬戸環奈出道新作 SONE-614 深度評測</a></dt>
+                  <dd class="xs2">最強新人登場，2026-12-28 正式發行</dd>
+                  <dd><img src="data/attachment/portal/thumb.jpg" /><span class="xg1">2026-12-28</span></dd>
+                </dl>
+                <dl class="bbda cl">
+                  <dt class="xs2"><a href="article-55668-1.html">三上悠亞最新動態回顧</a></dt>
+                  <dd class="xs2">人氣女王近況分享</dd>
+                </dl>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val playArticles = AvNewsFetcher.parseHtmlList(discuzHtml, "http://www.playno1.com/portal.php?mod=list&catid=3", playno1)
+        assertEquals(2, playArticles.size)
+        assertEquals("http://www.playno1.com/article-55667-1.html", playArticles[0].url)
+        assertEquals("2026-12-28", playArticles[0].publishedAt)
+        assertTrue("SONE-614" in playArticles[0].extractedCodes)
+    }
 }

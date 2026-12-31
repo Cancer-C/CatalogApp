@@ -828,6 +828,35 @@ class ActressNameEngine(
         }
     }
 
+    /**
+     * Scans news article text for any known actresses from the multilingual dictionary
+     * and returns their canonical Japanese names (up to [limit]).
+     */
+    fun findMentionedActresses(text: String, limit: Int = 4): List<String> {
+        if (text.isBlank()) return emptyList()
+        val foldedText = ScriptConverter.foldForMatch(text)
+        if (foldedText.length < 2) return emptyList()
+        val found = LinkedHashSet<String>()
+        for (entry in entries) {
+            if (found.size >= limit) break
+            if (entry.ja in found) continue
+            val candidates = buildList {
+                add(entry.ja)
+                addAll(entry.zh)
+                addAll(entry.aliases)
+                addAll(entry.en.filter { it.length >= 6 })
+            }
+            val hit = candidates.any { name ->
+                val f = ScriptConverter.foldForMatch(name)
+                f.length >= 2 && foldedText.contains(f)
+            }
+            if (hit) {
+                found += entry.ja
+            }
+        }
+        return found.toList()
+    }
+
     fun entryCount(): Int = entries.size
 
     companion object {
@@ -891,6 +920,8 @@ class ActressNameResolver private constructor(context: Context) {
     fun rememberAlias(vararg names: String) = engine.rememberAlias(*names)
 
     fun getDisplayAliases(actressName: String): String = engine.getDisplayAliases(actressName)
+
+    fun findMentionedActresses(text: String, limit: Int = 4): List<String> = engine.findMentionedActresses(text, limit)
 
     /**
      * Resolves a query locally first; if it is a Chinese or English actress name not yet in the

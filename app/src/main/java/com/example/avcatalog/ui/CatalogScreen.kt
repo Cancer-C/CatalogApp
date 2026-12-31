@@ -52,6 +52,7 @@ import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MoviePreviewGallery
 import com.example.avcatalog.data.MoviePreviewImage
+import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
 import kotlinx.coroutines.launch
@@ -118,7 +119,12 @@ fun CatalogScreen(
     aliasVersion: Int = 0,
     onQuickSearch: (String) -> Unit = {},
     onDismissSearchStatus: () -> Unit = {},
-    onMovieDateDiscovered: (code: String, releaseDate: String) -> Unit = { _, _ -> }
+    onMovieDateDiscovered: (code: String, releaseDate: String) -> Unit = { _, _ -> },
+    newsArticles: List<NewsArticle> = emptyList(),
+    newsUpdatedAt: String = "",
+    isLoadingNews: Boolean = false,
+    newsStatusNote: String = "",
+    onRefreshNews: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -130,6 +136,7 @@ fun CatalogScreen(
     var homeSection by rememberSaveable { mutableStateOf("全部") }
     var followChip by rememberSaveable { mutableStateOf("字幕") }
     var sortDesc by rememberSaveable { mutableStateOf(true) }
+    var selectedNewsSourceId by rememberSaveable { mutableStateOf("all") }
 
     val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "歐美", "FC2")
     val rankPeriods = listOf("日榜", "周榜", "月榜", "演員月榜")
@@ -148,12 +155,26 @@ fun CatalogScreen(
     val watchHistory = remember { mutableStateListOf<String>() }
     var mineNotice by remember { mutableStateOf("") }
     var detailItem by remember { mutableStateOf<DetailItem?>(null) }
+    var readerArticle by remember { mutableStateOf<NewsArticle?>(null) }
 
     val queryMatcher = remember(searchText, aliasVersion) {
         nameResolver.buildLocalMatcher(searchText)
     }
     val advActorMatcher = remember(advFilter.actorFilter, aliasVersion) {
         if (advFilter.actorFilter == "不限") null else nameResolver.buildLocalMatcher(advFilter.actorFilter)
+    }
+
+    val filteredNews = remember(newsArticles, selectedNewsSourceId, searchText, aliasVersion) {
+        newsArticles.filter { art ->
+            val srcOk = selectedNewsSourceId == "all" || art.sourceId == selectedNewsSourceId
+            val qOk = queryMatcher(
+                arrayOf(art.title, art.summary, art.sourceName, art.extractedCodes.joinToString(" "))
+            )
+            srcOk && qOk
+        }
+    }
+    val newsCountsBySource = remember(newsArticles) {
+        newsArticles.groupingBy { it.sourceId }.eachCount()
     }
 
     val filteredCodes = remember(
@@ -321,7 +342,12 @@ fun CatalogScreen(
                     allCodesCount = codes.size,
                     searchText = searchText,
                     homeSection = homeSection,
-                    onHomeSectionChange = { homeSection = it },
+                    onHomeSectionChange = { next ->
+                        homeSection = next
+                        if (next == "AV資訊" && newsArticles.isEmpty() && !isLoadingNews) {
+                            onRefreshNews()
+                        }
+                    },
                     followChip = followChip,
                     onFollowChipChange = { followChip = it },
                     sortDesc = sortDesc,
@@ -329,10 +355,27 @@ fun CatalogScreen(
                     onQuickOrOpenFetch = {
                         if (searchText.isNotBlank()) onQuickSearch(searchText) else onOpenFetch()
                     },
+                    onOpenRankTab = { selectedTab = 1 },
                     onCardClick = { item ->
                         watchHistory.remove(item.code)
                         watchHistory.add(0, item.code)
                         detailItem = item.toDetailItem()
+                    },
+                    newsArticles = filteredNews,
+                    allNewsTotal = newsArticles.size,
+                    newsCountsBySource = newsCountsBySource,
+                    selectedNewsSourceId = selectedNewsSourceId,
+                    isLoadingNews = isLoadingNews,
+                    newsUpdatedAt = newsUpdatedAt,
+                    newsStatusNote = newsStatusNote,
+                    onSelectNewsSource = { selectedNewsSourceId = it },
+                    onRefreshNews = onRefreshNews,
+                    onNewsArticleClick = { readerArticle = it },
+                    onSearchFromNews = { kw ->
+                        searchText = kw
+                        homeSection = "全部"
+                        selectedTab = 0
+                        onQuickSearch(kw)
                     }
                 )
 
@@ -540,6 +583,20 @@ fun CatalogScreen(
             },
             dismissButton = {
                 TextButton(onClick = { detailItem = null }) { Text("關閉", color = JdbTextSecondary) }
+            }
+        )
+    }
+
+    readerArticle?.let { article ->
+        NewsArticleReaderDialog(
+            article = article,
+            onDismiss = { readerArticle = null },
+            onSearchKeyword = { kw ->
+                readerArticle = null
+                searchText = kw
+                homeSection = "全部"
+                selectedTab = 0
+                onQuickSearch(kw)
             }
         )
     }
@@ -841,62 +898,93 @@ private fun HomeTabContent(
     sortDesc: Boolean,
     onToggleSort: () -> Unit,
     onQuickOrOpenFetch: () -> Unit,
-    onCardClick: (VideoCodeEntity) -> Unit
+    onOpenRankTab: () -> Unit,
+    onCardClick: (VideoCodeEntity) -> Unit,
+    newsArticles: List<NewsArticle>,
+    allNewsTotal: Int,
+    newsCountsBySource: Map<String, Int>,
+    selectedNewsSourceId: String,
+    isLoadingNews: Boolean,
+    newsUpdatedAt: String,
+    newsStatusNote: String,
+    onSelectNewsSource: (String) -> Unit,
+    onRefreshNews: () -> Unit,
+    onNewsArticleClick: (NewsArticle) -> Unit,
+    onSearchFromNews: (String) -> Unit
 ) {
-    val quickActions = listOf("公告", "看熱播", "手氣不錯", "AV資訊", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演")
+    val quickActions = listOf("AV資訊", "看熱播", "公告", "手氣不錯", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演")
     val followChips = listOf("字幕", "可播放", "有碼", "可下載", "巨乳", "無碼")
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                quickActions.forEach { label ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            if (label == "找磁鏈" || label == "識片" || label == "識演員") {
-                                onQuickOrOpenFetch()
-                            } else {
-                                onHomeSectionChange(if (homeSection == "全部") "我的關注" else "全部")
-                            }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            quickActions.forEach { label ->
+                val isNewsBtn = label == "AV資訊"
+                val activeNews = isNewsBtn && homeSection == "AV資訊"
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        when (label) {
+                            "AV資訊", "公告" -> onHomeSectionChange("AV資訊")
+                            "看熱播" -> onOpenRankTab()
+                            "找磁鏈", "識片", "識演員" -> onQuickOrOpenFetch()
+                            else -> onHomeSectionChange(if (homeSection == "全部") "我的關注" else "全部")
                         }
-                    ) {
-                        Box(
-                            modifier = Modifier.size(42.dp).clip(CircleShape).background(JdbBlueSoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = label, tint = JdbBlue, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(label, fontSize = 11.sp, color = JdbTextPrimary)
                     }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(if (activeNews) JdbBlue else JdbBlueSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Bolt,
+                            contentDescription = label,
+                            tint = if (activeNews) Color.White else JdbBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        label,
+                        fontSize = 11.sp,
+                        color = if (activeNews) JdbBlue else JdbTextPrimary,
+                        fontWeight = if (activeNews) FontWeight.SemiBold else FontWeight.Normal
+                    )
                 }
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listOf("全部" to "佳片推薦 ($allCodesCount)", "我的關注" to "我的關注").forEach { (key, title) ->
-                        val active = homeSection == key
-                        Text(
-                            text = title,
-                            fontSize = 15.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            color = if (active) JdbTextPrimary else JdbTextSecondary,
-                            modifier = Modifier.clickable { onHomeSectionChange(key) }
-                        )
-                    }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                val newsTitle = if (allNewsTotal > 0) "AV資訊 ($allNewsTotal)" else "AV資訊"
+                listOf(
+                    "全部" to "佳片推薦 ($allCodesCount)",
+                    "AV資訊" to newsTitle,
+                    "我的關注" to "我的關注"
+                ).forEach { (key, title) ->
+                    val active = homeSection == key
+                    Text(
+                        text = title,
+                        fontSize = 15.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) JdbTextPrimary else JdbTextSecondary,
+                        modifier = Modifier.clickable { onHomeSectionChange(key) }
+                    )
                 }
+            }
+            if (homeSection != "AV資訊") {
                 Text(
                     text = if (sortDesc) "更新時間倒序↓" else "更新時間正序↑",
                     color = JdbBlue,
@@ -906,62 +994,81 @@ private fun HomeTabContent(
             }
         }
 
-        if (homeSection == "我的關注") {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    followChips.forEach { chip ->
-                        val selected = followChip == chip
-                        Box(
+        if (homeSection == "AV資訊") {
+            Box(modifier = Modifier.weight(1f)) {
+                NewsFeedPanel(
+                    articles = newsArticles,
+                    allArticlesCountBySource = newsCountsBySource,
+                    selectedSourceId = selectedNewsSourceId,
+                    isLoading = isLoadingNews,
+                    updatedAt = newsUpdatedAt,
+                    statusNote = newsStatusNote,
+                    onSelectSource = onSelectNewsSource,
+                    onRefresh = onRefreshNews,
+                    onArticleClick = onNewsArticleClick,
+                    onSearchKeyword = onSearchFromNews
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (homeSection == "我的關注") {
+                    item {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) JdbBlueSoft else JdbSurface)
-                                .clickable { onFollowChipChange(chip) }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(chip, color = if (selected) JdbBlue else JdbTextSecondary, fontSize = 12.sp)
+                            followChips.forEach { chip ->
+                                val selected = followChip == chip
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) JdbBlueSoft else JdbSurface)
+                                        .clickable { onFollowChipChange(chip) }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Text(chip, color = if (selected) JdbBlue else JdbTextSecondary, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        if (codes.isEmpty()) {
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = if (searchText.isNotBlank()) "本地暫無「$searchText」，點擊直接聯網抓取" else "暫無影片數據",
-                        color = JdbTextSecondary,
-                        fontSize = 14.sp
-                    )
-                    Button(
-                        onClick = onQuickOrOpenFetch,
-                        colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
-                    ) {
-                        Text(if (searchText.isNotBlank()) "後台檢索「$searchText」" else "去檢索並入庫")
+                if (codes.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (searchText.isNotBlank()) "本地暫無「$searchText」，點擊直接聯網抓取" else "暫無影片數據",
+                                color = JdbTextSecondary,
+                                fontSize = 14.sp
+                            )
+                            Button(
+                                onClick = onQuickOrOpenFetch,
+                                colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
+                            ) {
+                                Text(if (searchText.isNotBlank()) "後台檢索「$searchText」" else "去檢索並入庫")
+                            }
+                        }
                     }
-                }
-            }
-        } else {
-            val rows = codes.chunked(2)
-            items(rows) { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowItems.forEach { item ->
-                        MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
+                } else {
+                    val rows = codes.chunked(2)
+                    items(rows) { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                MovieTwoColCard(item = item, rankNumber = null, modifier = Modifier.weight(1f), onClick = { onCardClick(item) })
+                            }
+                            if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
-                    if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }

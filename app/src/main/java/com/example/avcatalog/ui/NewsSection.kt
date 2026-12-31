@@ -1,0 +1,626 @@
+package com.example.avcatalog.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.avcatalog.data.ActressNameResolver
+import com.example.avcatalog.data.AvNewsFetcher
+import com.example.avcatalog.data.NewsArticle
+import com.example.avcatalog.data.NewsArticleDetail
+import java.net.URL
+
+private val NewsBg = Color(0xFFFFFFFF)
+private val NewsSurface = Color(0xFFF5F6F8)
+private val NewsBorder = Color(0xFFEAECEF)
+private val NewsBlue = Color(0xFF2F7CF6)
+private val NewsBlueSoft = Color(0xFFEBF2FE)
+private val NewsTextPrimary = Color(0xFF222222)
+private val NewsTextSecondary = Color(0xFF8C939D)
+
+private fun sourceAccentColor(sourceId: String): Color = when (sourceId) {
+    "avno1tw" -> Color(0xFF2F7CF6)
+    "playno1" -> Color(0xFFEF6C00)
+    "clickme" -> Color(0xFFD81B60)
+    "idolblog" -> Color(0xFF7B1FA2)
+    "avshuju" -> Color(0xFF00897B)
+    else -> NewsBlue
+}
+
+private fun refererOf(url: String): String {
+    return runCatching {
+        val u = URL(url)
+        "${u.protocol}://${u.host}/"
+    }.getOrDefault("https://avno1tw.com/")
+}
+
+@Composable
+fun NewsFeedPanel(
+    articles: List<NewsArticle>,
+    allArticlesCountBySource: Map<String, Int>,
+    selectedSourceId: String,
+    isLoading: Boolean,
+    updatedAt: String,
+    statusNote: String,
+    onSelectSource: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onArticleClick: (NewsArticle) -> Unit,
+    onSearchKeyword: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Source filter chips + Refresh button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val totalAll = allArticlesCountBySource.values.sum()
+                SourceFilterChip(
+                    label = if (totalAll > 0) "全部 ($totalAll)" else "全部",
+                    selected = selectedSourceId == "all",
+                    accent = NewsBlue,
+                    onClick = { onSelectSource("all") }
+                )
+                AvNewsFetcher.SOURCES.forEach { src ->
+                    val cnt = allArticlesCountBySource[src.id] ?: 0
+                    SourceFilterChip(
+                        label = if (cnt > 0) "${src.name} ($cnt)" else src.name,
+                        selected = selectedSourceId == src.id,
+                        accent = sourceAccentColor(src.id),
+                        onClick = { onSelectSource(src.id) }
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isLoading,
+                modifier = Modifier.size(32.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = NewsBlue,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "刷新資訊",
+                        tint = NewsBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Status line
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val infoText = when {
+                isLoading -> "正在聚合 5 大 AV 資訊站最新內容..."
+                statusNote.isNotBlank() -> statusNote
+                updatedAt.isNotBlank() -> "已聚合 ${articles.size} 條 · 更新：$updatedAt"
+                else -> "共 ${articles.size} 條資訊（點擊文章可讀全文並一鍵搜番號）"
+            }
+            Text(
+                text = infoText,
+                color = NewsTextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (articles.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isLoading) "正在拉取 AVNo1 / PlayNo1 / ClickMe / Idol-Blog / AV数据..." else "暫無資訊內容，點擊刷新拉取 5 大站點",
+                    color = NewsTextSecondary,
+                    fontSize = 13.sp
+                )
+                Button(
+                    onClick = onRefresh,
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
+                ) {
+                    Text(if (isLoading) "拉取中..." else "立即刷新資訊")
+                }
+
+                // Direct source portal shortcuts as fallback
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("或直接訪問來源站點：", color = NewsTextSecondary, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AvNewsFetcher.SOURCES.forEach { src ->
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.homeUrl)))
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(src.name, fontSize = 11.sp, color = sourceAccentColor(src.id))
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(articles, key = { it.url }) { article ->
+                    val mentionedActresses = remember(article.id, article.title) {
+                        nameResolver.findMentionedActresses("${article.title} ${article.summary}", limit = 2)
+                    }
+                    NewsArticleCard(
+                        article = article,
+                        mentionedActresses = mentionedActresses,
+                        onClick = { onArticleClick(article) },
+                        onSearchKeyword = onSearchKeyword
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceFilterChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) accent.copy(alpha = 0.14f) else NewsSurface)
+            .border(
+                width = if (selected) 1.dp else 0.5.dp,
+                color = if (selected) accent else NewsBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) accent else NewsTextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun NewsArticleCard(
+    article: NewsArticle,
+    mentionedActresses: List<String>,
+    onClick: () -> Unit,
+    onSearchKeyword: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val accent = sourceAccentColor(article.sourceId)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(NewsBg)
+            .border(0.8.dp, NewsBorder, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = article.sourceName,
+                            color = accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (article.publishedAt.isNotBlank()) {
+                        Text(
+                            text = article.publishedAt,
+                            color = NewsTextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+
+                Text(
+                    text = article.title,
+                    color = NewsTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 19.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (article.summary.isNotBlank()) {
+                    Text(
+                        text = article.summary,
+                        color = NewsTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (article.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(article.coverUrl)
+                        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                        .addHeader("Referer", refererOf(article.url))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = article.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 74.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(NewsSurface)
+                )
+            }
+        }
+
+        // Quick-search chips for extracted JAV codes & mentioned actresses
+        if (article.extractedCodes.isNotEmpty() || mentionedActresses.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                article.extractedCodes.take(3).forEach { code ->
+                    QuickLookupChip(
+                        label = "搜番號 $code",
+                        color = NewsBlue,
+                        onClick = { onSearchKeyword(code) }
+                    )
+                }
+                mentionedActresses.forEach { actor ->
+                    QuickLookupChip(
+                        label = "搜演員 $actor",
+                        color = Color(0xFF00897B),
+                        onClick = { onSearchKeyword(actor) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickLookupChip(
+    label: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(color.copy(alpha = 0.1f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(11.dp)
+        )
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun NewsArticleReaderDialog(
+    article: NewsArticle,
+    onDismiss: () -> Unit,
+    onSearchKeyword: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
+    val accent = sourceAccentColor(article.sourceId)
+
+    var detail by remember(article.url) {
+        mutableStateOf<NewsArticleDetail?>(AvNewsFetcher.getCachedArticleDetail(article.url))
+    }
+    var isLoading by remember(article.url) { mutableStateOf(detail == null) }
+
+    LaunchedEffect(article.url) {
+        if (detail == null) {
+            isLoading = true
+            detail = runCatching { AvNewsFetcher.fetchArticleDetail(article) }.getOrNull()
+            isLoading = false
+        }
+    }
+
+    val allCodes = remember(article, detail) {
+        (article.extractedCodes + detail?.extractedCodes.orEmpty()).distinct().take(8)
+    }
+    val allActresses = remember(article, detail) {
+        val text = buildString {
+            append(article.title).append(' ')
+            append(article.summary).append(' ')
+            detail?.paragraphs?.take(8)?.forEach { append(it).append(' ') }
+        }
+        nameResolver.findMentionedActresses(text, limit = 5)
+    }
+    val displayImages = remember(article, detail) {
+        val list = detail?.images.orEmpty()
+        if (list.isNotEmpty()) list else listOfNotNull(article.coverUrl.takeIf { it.isNotBlank() })
+    }
+    val displayParagraphs = remember(article, detail) {
+        val list = detail?.paragraphs.orEmpty()
+        if (list.isNotEmpty()) list else listOfNotNull(article.summary.takeIf { it.isNotBlank() })
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.86f),
+            shape = RoundedCornerShape(14.dp),
+            color = NewsBg
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(article.sourceName, color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (article.publishedAt.isNotBlank()) {
+                            Text(article.publishedAt, color = NewsTextSecondary, fontSize = 11.sp)
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = NewsTextSecondary)
+                    }
+                }
+                HorizontalDivider(color = NewsBorder, thickness = 0.5.dp)
+
+                // Scrollable body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = article.title,
+                        color = NewsTextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 23.sp
+                    )
+
+                    if (allCodes.isNotEmpty() || allActresses.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            allCodes.forEach { code ->
+                                QuickLookupChip(
+                                    label = "搜番號 $code",
+                                    color = NewsBlue,
+                                    onClick = {
+                                        onDismiss()
+                                        onSearchKeyword(code)
+                                    }
+                                )
+                            }
+                            allActresses.forEach { actor ->
+                                QuickLookupChip(
+                                    label = "搜演員 $actor",
+                                    color = Color(0xFF00897B),
+                                    onClick = {
+                                        onDismiss()
+                                        onSearchKeyword(actor)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (isLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = NewsBlue,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text("正在載入原文內容與圖片...", color = NewsTextSecondary, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Cover image first
+                    displayImages.firstOrNull()?.let { firstImg ->
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(firstImg)
+                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                .addHeader("Referer", refererOf(article.url))
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = article.title,
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 320.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(NewsSurface)
+                        )
+                    }
+
+                    // Article paragraphs
+                    displayParagraphs.forEach { para ->
+                        Text(
+                            text = para,
+                            color = NewsTextPrimary,
+                            fontSize = 14.sp,
+                            lineHeight = 22.sp
+                        )
+                    }
+
+                    // Additional embedded article images
+                    if (displayImages.size > 1) {
+                        displayImages.drop(1).take(8).forEach { imgUrl ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(imgUrl)
+                                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                    .addHeader("Referer", refererOf(article.url))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 100.dp, max = 340.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NewsSurface)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = NewsBorder, thickness = 0.5.dp)
+                // Footer actions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("關閉", color = NewsTextSecondary)
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White),
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.url)))
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("瀏覽器打開")
+                    }
+                }
+            }
+        }
+    }
+}
