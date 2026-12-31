@@ -374,6 +374,26 @@ class OnlineSearchClient(private val context: Context) {
 
         if (movies.isEmpty()) {
             parseRegexFallback(starHtml, canonicalName, starUrl, collectedCodes)
+        } else {
+            val baseStarUrl = starUrl.trimEnd('/').replace(Regex("""/\d+$"""), "")
+            var maxPage = extractMaxStarPage(starHtml, baseStarUrl).coerceAtMost(12)
+            var page = 2
+            while (page <= maxPage) {
+                val pageUrl = "$baseStarUrl/$page"
+                val pageHtml = fetchText(pageUrl).getOrNull() ?: break
+                val discoveredMax = extractMaxStarPage(pageHtml, baseStarUrl).coerceAtMost(12)
+                if (discoveredMax > maxPage) maxPage = discoveredMax
+                val pageMovies = JavBusFetcher.parseMoviesFromHtml(pageHtml, pageUrl, canonicalName)
+                if (pageMovies.isEmpty()) break
+                var addedOnPage = 0
+                for (m in pageMovies) {
+                    if (collectedCodes.putIfAbsent(m.code, m) == null) {
+                        addedOnPage++
+                    }
+                }
+                if (addedOnPage == 0) break
+                page++
+            }
         }
 
         if (collectedCodes.isNotEmpty() || canonicalName.isNotBlank()) {
@@ -391,6 +411,19 @@ class OnlineSearchClient(private val context: Context) {
             )
         }
         return if (collectedCodes.isNotEmpty()) canonicalName else ""
+    }
+
+    private fun extractMaxStarPage(html: String, baseStarUrl: String): Int {
+        val path = runCatching { URL(baseStarUrl).path.trimEnd('/') }.getOrDefault("")
+        if (path.isBlank()) return 1
+        val escapedPath = Regex.escape(path)
+        val regex = Regex("""href\s*=\s*["'](?:https?://[^"'/]+)?$escapedPath/(\d+)["']""", RegexOption.IGNORE_CASE)
+        var maxPage = 1
+        for (match in regex.findAll(html)) {
+            val pageNum = match.groupValues[1].toIntOrNull() ?: continue
+            if (pageNum > maxPage) maxPage = pageNum
+        }
+        return maxPage
     }
 
     private fun pickBestStar(stars: List<ParsedStar>, searchTerm: String, originalQuery: String): ParsedStar? {
@@ -590,7 +623,7 @@ class OnlineSearchClient(private val context: Context) {
             .map { it.groupValues[1] }
             .filter { JavBusFetcher.isLikelyJavCode(it) }
             .distinct()
-            .take(30)
+            .take(100)
             .toList()
 
         var added = 0
