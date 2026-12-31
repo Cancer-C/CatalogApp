@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.CatalogDao
+import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.ScriptConverter
 import com.example.avcatalog.data.SearchBundle
@@ -166,7 +167,10 @@ class MainActivity : ComponentActivity() {
                             val existingCodeMap = codes.associateBy { it.code.uppercase() }
                             val codesToSave = bundle.codes.filter { incoming ->
                                 val prev = existingCodeMap[incoming.code.uppercase()]
-                                prev == null || (prev.coverUrl.isBlank() && incoming.coverUrl.isNotBlank())
+                                prev == null ||
+                                    (prev.coverUrl.isBlank() && incoming.coverUrl.isNotBlank()) ||
+                                    (JavBusFetcher.extractReleaseDate(prev.title).isBlank() &&
+                                        JavBusFetcher.extractReleaseDate(incoming.title).isNotBlank())
                             }
 
                             val existingActorMap = actresses.associateBy { ScriptConverter.foldForMatch(it.name) }
@@ -198,7 +202,23 @@ class MainActivity : ComponentActivity() {
                             isSearching = false
                         }
                     },
-                    onDismissSearchStatus = { searchStatus = "" }
+                    onDismissSearchStatus = { searchStatus = "" },
+                    onMovieDateDiscovered = { code, releaseDate ->
+                        val existing = codes.firstOrNull { it.code.equals(code, ignoreCase = true) }
+                        if (existing != null && JavBusFetcher.extractReleaseDate(existing.title).isBlank()) {
+                            val updatedTitle = if (existing.title.isBlank()) {
+                                "${existing.code} / $releaseDate"
+                            } else {
+                                "${existing.title.trim()} / $releaseDate"
+                            }
+                            scope.launch {
+                                saveSearchBundle(
+                                    dao = dao,
+                                    bundle = SearchBundle(codes = listOf(existing.copy(title = updatedTitle)))
+                                )
+                            }
+                        }
+                    }
                 )
             }
         }

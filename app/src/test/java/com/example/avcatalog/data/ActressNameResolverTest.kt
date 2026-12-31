@@ -163,6 +163,11 @@ class ActressNameResolverTest {
                   <img src="/imgs/cover/abc_b.jpg" />
                 </a>
               </div>
+              <div class="info">
+                <p><span class="header">識別碼:</span> SMBD-115</p>
+                <p><span class="header">發行日期:</span> 2015-01-23</p>
+                <p><span class="header">長度:</span> 120分鐘</p>
+              </div>
               <div id="sample-waterfall">
                 <a class="sample-box" href="https://av.xuchen520.vip/imgs/sample/s1_l.jpg">
                   <div class="photo-frame"><img src="https://av.xuchen520.vip/imgs/sample/s1.jpg" /></div>
@@ -176,10 +181,21 @@ class ActressNameResolverTest {
 
         val gallery = JavBusFetcher.parseMoviePreviewGallery(detailHtml, "https://av.xuchen520.vip/SMBD-115")
         assertEquals("https://av.xuchen520.vip/imgs/cover/abc_b.jpg", gallery.hdCoverUrl)
+        assertEquals("2015-01-23", gallery.releaseDate)
+        assertEquals("120分鐘", gallery.duration)
         assertEquals(2, gallery.screenshots.size)
         assertEquals("https://av.xuchen520.vip/imgs/sample/s1_l.jpg", gallery.screenshots[0].fullUrl)
         assertEquals("https://av.xuchen520.vip/imgs/sample/s1.jpg", gallery.screenshots[0].thumbUrl)
         assertEquals("https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965jp-2.jpg", gallery.screenshots[1].fullUrl)
         assertEquals("https://pics.dmm.co.jp/digital/video/ipzz00965/ipzz00965-2.jpg", gallery.screenshots[1].thumbUrl)
+
+        assertEquals(
+            "2025-09-25",
+            JavBusFetcher.extractReleaseDate("桜空もも9thベスト 宝石 10タイトル8時間 高清 IDBD-985 / 2025-09-25")
+        )
+        assertEquals(
+            "桜空もも9thベスト 宝石 10タイトル8時間 高清",
+            JavBusFetcher.stripTrailingMeta("桜空もも9thベスト 宝石 10タイトル8時間 高清 IDBD-985 / 2025-09-25", "IDBD-985")
+        )
     }
 }

@@ -50,6 +50,7 @@ import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.MoviePreviewGallery
 import com.example.avcatalog.data.MoviePreviewImage
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
@@ -116,7 +117,8 @@ fun CatalogScreen(
     searchStatus: String = "",
     aliasVersion: Int = 0,
     onQuickSearch: (String) -> Unit = {},
-    onDismissSearchStatus: () -> Unit = {}
+    onDismissSearchStatus: () -> Unit = {},
+    onMovieDateDiscovered: (code: String, releaseDate: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -427,22 +429,82 @@ fun CatalogScreen(
 
     detailItem?.let { item ->
         val isFav = item.code in favorites
+        var fetchedGallery by remember(item.code, item.pageUrl) {
+            mutableStateOf(JavBusFetcher.getCachedPreviewGallery(item.code))
+        }
+        var isLoadingGallery by remember(item.code, item.pageUrl) {
+            mutableStateOf(fetchedGallery == null)
+        }
+
+        LaunchedEffect(item.code, item.pageUrl) {
+            val cached = JavBusFetcher.getCachedPreviewGallery(item.code)
+            if (cached != null) {
+                fetchedGallery = cached
+                isLoadingGallery = false
+                if (cached.releaseDate.isNotBlank() && JavBusFetcher.extractReleaseDate(item.title).isBlank()) {
+                    onMovieDateDiscovered(item.code, cached.releaseDate)
+                }
+            } else {
+                isLoadingGallery = true
+                val result = runCatching {
+                    JavBusFetcher.fetchMoviePreviewGallery(code = item.code, pageUrl = item.pageUrl)
+                }.getOrNull()
+                fetchedGallery = result
+                isLoadingGallery = false
+                if (result != null && result.releaseDate.isNotBlank() && JavBusFetcher.extractReleaseDate(item.title).isBlank()) {
+                    onMovieDateDiscovered(item.code, result.releaseDate)
+                }
+            }
+        }
+
+        val titleDate = remember(item.title) { JavBusFetcher.extractReleaseDate(item.title) }
+        val displayDate = fetchedGallery?.releaseDate?.takeIf { it.isNotBlank() } ?: titleDate
+        val displayDuration = fetchedGallery?.duration.orEmpty()
+        val cleanTitle = remember(item.title, item.code) {
+            JavBusFetcher.stripTrailingMeta(item.title, item.code)
+        }
+
         AlertDialog(
             containerColor = JdbBg,
             onDismissRequest = { detailItem = null },
             title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(item.code, color = JdbBlue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(item.code, color = JdbBlue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        if (displayDate.isNotBlank()) {
+                            val metaText = if (displayDuration.isNotBlank()) "$displayDate · $displayDuration" else displayDate
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(JdbBlueSoft)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(metaText, color = JdbBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+                        } else if (isLoadingGallery) {
+                            Text("獲取日期...", color = JdbTextSecondary, fontSize = 11.sp)
+                        }
+                    }
+                    Text(
+                        text = cleanTitle,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    )
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     MovieDetailImageGallery(
-                        code = item.code,
                         initialCoverUrl = item.imageUrl,
-                        pageUrl = item.pageUrl,
-                        title = item.title
+                        fetchedGallery = fetchedGallery,
+                        isLoading = isLoadingGallery,
+                        title = cleanTitle
                     )
                     Text(item.subtitle, color = JdbTextSecondary, fontSize = 13.sp)
                     if (item.pageUrl.isNotBlank()) {
@@ -485,35 +547,14 @@ fun CatalogScreen(
 
 @Composable
 private fun MovieDetailImageGallery(
-    code: String,
     initialCoverUrl: String,
-    pageUrl: String,
+    fetchedGallery: MoviePreviewGallery?,
+    isLoading: Boolean,
     title: String
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val initialNormalized = remember(initialCoverUrl) { normalizeCoverUrl(initialCoverUrl) }
-
-    var fetchedGallery by remember(code, pageUrl) {
-        mutableStateOf(JavBusFetcher.getCachedPreviewGallery(code))
-    }
-    var isLoading by remember(code, pageUrl) {
-        mutableStateOf(fetchedGallery == null)
-    }
-
-    LaunchedEffect(code, pageUrl) {
-        val cached = JavBusFetcher.getCachedPreviewGallery(code)
-        if (cached != null) {
-            fetchedGallery = cached
-            isLoading = false
-        } else {
-            isLoading = true
-            fetchedGallery = runCatching {
-                JavBusFetcher.fetchMoviePreviewGallery(code = code, pageUrl = pageUrl)
-            }.getOrNull()
-            isLoading = false
-        }
-    }
 
     val images = remember(initialNormalized, fetchedGallery) {
         buildList {
@@ -1232,8 +1273,19 @@ private fun MovieTwoColCard(
             ) { Text("可播放", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
         }
         Spacer(modifier = Modifier.height(4.dp))
-        Text(item.title.ifBlank { item.code }, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(item.code, fontSize = 11.sp, color = JdbBlue, fontWeight = FontWeight.SemiBold)
+        val cardDate = remember(item.title) { JavBusFetcher.extractReleaseDate(item.title) }
+        val cleanTitle = remember(item.title, item.code) { JavBusFetcher.stripTrailingMeta(item.title, item.code) }
+        Text(cleanTitle.ifBlank { item.code }, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(item.code, fontSize = 11.sp, color = JdbBlue, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (cardDate.isNotBlank()) {
+                Text(cardDate, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1)
+            }
+        }
         Text(item.actressName.ifBlank { "含磁鏈" }, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

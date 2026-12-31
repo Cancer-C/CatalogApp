@@ -30,11 +30,34 @@ data class MoviePreviewImage(
 data class MoviePreviewGallery(
     val hdCoverUrl: String = "",
     val screenshots: List<MoviePreviewImage> = emptyList(),
-    val detailUrl: String = ""
+    val detailUrl: String = "",
+    val releaseDate: String = "",
+    val duration: String = ""
 )
 
 object JavBusFetcher {
     private val codeRegex = Regex("""\b[A-Z]{2,6}-?\d{2,5}\b""", RegexOption.IGNORE_CASE)
+    private val releaseDateRegex = Regex("""\b((?:19|20)\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\b""")
+    private val durationRegex = Regex("""(\d{2,4})\s*(?:分鐘|分钟|分|min(?:s|utes?)?)""", RegexOption.IGNORE_CASE)
+
+    fun extractReleaseDate(text: String): String {
+        val m = releaseDateRegex.find(text) ?: return ""
+        val year = m.groupValues[1]
+        val month = m.groupValues[2].padStart(2, '0')
+        val day = m.groupValues[3].padStart(2, '0')
+        return "$year-$month-$day"
+    }
+
+    fun stripTrailingMeta(title: String, code: String): String {
+        var cleaned = title.trim()
+        if (cleaned.isEmpty()) return ""
+        // Strip trailing "CODE / YYYY-MM-DD" or "/ YYYY-MM-DD" so date isn't duplicated when shown in its own badge
+        cleaned = cleaned.replace(
+            Regex("""(?:\s*${Regex.escape(code.trim())})?\s*/\s*(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\s*$""", RegexOption.IGNORE_CASE),
+            ""
+        ).trim()
+        return cleaned.ifBlank { title.trim() }
+    }
 
     // Common HTML/CSS/protocol tokens that accidentally match [A-Z]{2,6}-\d{2,5}
     private val noiseCodePrefixes = setOf(
@@ -251,11 +274,24 @@ object JavBusFetcher {
                 matchedCode
             }
 
-            val title = listOf(
+            val rawTitle = listOf(
                 el.selectFirst(".video-title")?.text().orEmpty(),
-                img?.attr("alt").orEmpty(),
-                el.selectFirst(".photo-info span, .title")?.text().orEmpty()
+                el.selectFirst(".photo-info span, .title")?.text().orEmpty(),
+                img?.attr("alt").orEmpty()
             ).firstOrNull { it.isNotBlank() }.orEmpty().replace(Regex("\\s+"), " ").trim()
+
+            val cardDate = listOf(
+                el.select("date").joinToString(" ") { it.text() },
+                el.selectFirst(".meta")?.text().orEmpty(),
+                el.text()
+            ).map { extractReleaseDate(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+
+            val title = when {
+                cardDate.isBlank() || extractReleaseDate(rawTitle).isNotBlank() -> rawTitle
+                rawTitle.isBlank() -> "$normalizedCode / $cardDate"
+                rawTitle.contains(normalizedCode, ignoreCase = true) -> "$rawTitle / $cardDate"
+                else -> "$rawTitle $normalizedCode / $cardDate"
+            }
 
             if (!items.containsKey(normalizedCode)) {
                 items[normalizedCode] = VideoCodeEntity(
@@ -425,10 +461,37 @@ object JavBusFetcher {
             }
         }
 
+        // 3. Extract release date & duration from detail page metadata (.info p / .panel-block)
+        val metaBlocks = doc.select(".info p, .movie-panel-info .panel-block, .panel-block, .video-meta-panel .panel-block")
+        val dateLabels = listOf("發行日期", "发行日期", "發佈日期", "发布日期", "発売日", "release date", "date", "日期")
+        val durationLabels = listOf("長度", "长度", "時長", "时长", "収録時間", "length", "duration")
+
+        var releaseDate = ""
+        var duration = ""
+        for (block in metaBlocks) {
+            val txt = block.text().replace(Regex("\\s+"), " ").trim()
+            val low = txt.lowercase()
+            if (releaseDate.isEmpty() && dateLabels.any { low.contains(it) }) {
+                releaseDate = extractReleaseDate(txt)
+            }
+            if (duration.isEmpty() && durationLabels.any { low.contains(it) }) {
+                val m = durationRegex.find(txt)
+                if (m != null) {
+                    duration = "${m.groupValues[1]}分鐘"
+                }
+            }
+        }
+        if (releaseDate.isEmpty()) {
+            val infoText = doc.selectFirst(".info, .movie-panel-info, .video-meta-panel")?.text().orEmpty()
+            releaseDate = extractReleaseDate(infoText)
+        }
+
         return MoviePreviewGallery(
             hdCoverUrl = hdCover,
             screenshots = screenshots,
-            detailUrl = baseUrl
+            detailUrl = baseUrl,
+            releaseDate = releaseDate,
+            duration = duration
         )
     }
 
@@ -456,12 +519,14 @@ object JavBusFetcher {
                 best = parsed
                 break
             }
-            if (best.hdCoverUrl.isBlank() && parsed.hdCoverUrl.isNotBlank()) {
+            if ((best.hdCoverUrl.isBlank() && parsed.hdCoverUrl.isNotBlank()) ||
+                (best.releaseDate.isBlank() && parsed.releaseDate.isNotBlank())
+            ) {
                 best = parsed
             }
         }
 
-        if (best.hdCoverUrl.isNotBlank() || best.screenshots.isNotEmpty()) {
+        if (best.hdCoverUrl.isNotBlank() || best.screenshots.isNotEmpty() || best.releaseDate.isNotBlank()) {
             previewGalleryCache[cacheKey] = best
         }
         best
