@@ -183,8 +183,9 @@ object CatalogHubFetcher {
                     "$origin/search/${encode("歐美")}"
                 )
                 "FC2" -> listOf(
-                    "$origin/uncensored/search/FC2",
-                    "$origin/search/FC2"
+                    "$origin/search/FC2",
+                    "$origin/search/PPV",
+                    "$origin/uncensored/page/3"
                 )
                 else -> listOf("$origin/")
             }
@@ -210,7 +211,7 @@ object CatalogHubFetcher {
                 when (domain) {
                     "無碼" -> listOf("$origin/uncensored", "$origin/uncensored/page/2")
                     "歐美" -> listOf("$origin/search/Melody", "$origin/search/Eva", "$origin/search/${encode("歐美")}")
-                    "FC2" -> listOf("$origin/uncensored/search/FC2", "$origin/search/FC2")
+                    "FC2" -> listOf("$origin/search/FC2", "$origin/search/PPV", "$origin/uncensored/page/3")
                     "動漫" -> listOf("$origin/search/COS", "$origin/search/VR", "$origin/search/${encode("動漫")}")
                     else -> listOf("$origin/", "$origin/page/2")
                 }
@@ -235,11 +236,12 @@ object CatalogHubFetcher {
                 val results = mutableListOf<ActressEntity>()
                 for ((idx, pair) in curatedWesternActresses.withIndex()) {
                     val (enName, note) = pair
+                    val jpFirst = note.substringBefore("/").trim()
                     var avatar = ""
-                    var starUrl = "$origin/en/search/${encode(enName)}"
+                    var starUrl = "$origin/search/${encode(enName)}"
                     if (idx < 6) {
                         val hit = runCatching {
-                            val url = "$origin/en/searchstar/${encode(enName)}"
+                            val url = "$origin/searchstar/${encode(jpFirst.ifBlank { enName })}"
                             val html = JavBusFetcher.fetchHtml(url, connectMs = 6_000, readMs = 8_000)
                             JavBusFetcher.parseStarsFromHtml(html, url).firstOrNull()
                         }.getOrNull()

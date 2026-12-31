@@ -370,8 +370,10 @@ def main() -> None:
             f"{PROXY_ORIGIN}/search/%E6%AD%90%E7%BE%8E",
         ], "歐美"),
         ("FC2|日榜", [
-            f"{PROXY_ORIGIN}/uncensored/search/FC2",
             f"{PROXY_ORIGIN}/search/FC2",
+            f"{PROXY_ORIGIN}/search/PPV",
+            f"{PROXY_ORIGIN}/uncensored/page/3",
+            f"{PROXY_ORIGIN}/uncensored/page/4",
         ], "FC2,無碼"),
     ]
 
@@ -395,7 +397,7 @@ def main() -> None:
         ("有碼", [f"{PROXY_ORIGIN}/", f"{PROXY_ORIGIN}/page/2"], "有碼"),
         ("無碼", [f"{PROXY_ORIGIN}/uncensored", f"{PROXY_ORIGIN}/uncensored/page/2"], "無碼"),
         ("歐美", [f"{PROXY_ORIGIN}/search/Melody", f"{PROXY_ORIGIN}/search/%E6%AD%90%E7%BE%8E"], "歐美"),
-        ("FC2", [f"{PROXY_ORIGIN}/uncensored/search/FC2", f"{PROXY_ORIGIN}/search/FC2"], "FC2,無碼"),
+        ("FC2", [f"{PROXY_ORIGIN}/search/FC2", f"{PROXY_ORIGIN}/search/PPV", f"{PROXY_ORIGIN}/uncensored/page/3"], "FC2,無碼"),
         ("動漫", [f"{PROXY_ORIGIN}/search/COS", f"{PROXY_ORIGIN}/search/VR", f"{PROXY_ORIGIN}/search/%E5%8B%95%E6%BC%AB"], "動漫"),
         ("字幕", [f"{PROXY_ORIGIN}/genre/sub", f"{PROXY_ORIGIN}/search/%E5%AD%97%E5%B9%95"], "有碼,字幕"),
         ("巨乳", [f"{PROXY_ORIGIN}/search/%E5%B7%A8%E4%B9%B3"], "有碼,巨乳"),
@@ -468,11 +470,14 @@ def main() -> None:
     )
     merge_actors(uncensored_actors)
 
-    # Western actresses (try live avatar lookup for top stars, always keep curated list)
+    # Western actresses (use /searchstar/ without /en/ to avoid proxy 403)
     for jp_name, note in CURATED_WESTERN_ACTRESSES:
         en_first = note.split("/")[0].strip()
         found = safe_crawl_stars(
-            [f"{PROXY_ORIGIN}/en/searchstar/{urllib.parse.quote(en_first)}"],
+            [
+                f"{PROXY_ORIGIN}/searchstar/{urllib.parse.quote(jp_name)}",
+                f"{PROXY_ORIGIN}/searchstar/{urllib.parse.quote(en_first)}",
+            ],
             tags="歐美,歐美(女)",
             cookie=cookie,
             limit=1,
@@ -485,7 +490,7 @@ def main() -> None:
                 "name": en_first,
                 "isAmateur": False,
                 "tags": "歐美,歐美(女)",
-                "sourceSite": f"{PROXY_ORIGIN}/en/search/{urllib.parse.quote(en_first)}",
+                "sourceSite": f"{PROXY_ORIGIN}/search/{urllib.parse.quote(en_first)}",
                 "avatarUrl": "",
                 "notes": f"{jp_name} / {note}",
             }])
