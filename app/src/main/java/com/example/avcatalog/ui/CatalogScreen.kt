@@ -42,10 +42,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
-import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
 import java.net.URLDecoder
-import java.net.URLEncoder
 
 private val JdbBg = Color(0xFFFFFFFF)
 private val JdbSurface = Color(0xFFF5F6F8)
@@ -69,11 +67,7 @@ private fun normalizeCoverUrl(raw: String): String? {
     } else {
         trimmed
     }
-    return if (target.startsWith("http")) {
-        "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/img?u=${URLEncoder.encode(target, "UTF-8")}"
-    } else {
-        target
-    }
+    return target.takeIf { it.startsWith("http") }
 }
 
 private data class DetailItem(
