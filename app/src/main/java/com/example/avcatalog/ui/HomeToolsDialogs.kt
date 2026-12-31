@@ -1117,25 +1117,6 @@ fun MagnetSearchDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
-                    .pointerInput(activeFullscreenView) {
-                        detectTapGestures(
-                            onTap = {
-                                showHud = !showHud
-                                if (showHud) hudInteractionTick++
-                            },
-                            onDoubleTap = { offset ->
-                                if (offset.x < size.width / 2f) {
-                                    runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-30)")
-                                    seekHint = "⏪ 快退 30 秒"
-                                    seekHintTick++
-                                } else {
-                                    runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+30)")
-                                    seekHint = "⏩ 快進 30 秒"
-                                    seekHintTick++
-                                }
-                            }
-                        )
-                    }
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -1154,10 +1135,66 @@ fun MagnetSearchDialog(
                     }
                 )
 
+                // Dedicated touch-intercept layer ABOVE AndroidView so WebView/Plyr never sees dblclick
+                // and accidentally exits fullscreen. Splits landscape into 3 equal zones:
+                // Left third double-tap: -30s | Center third single-tap: play/pause | Right third double-tap: +30s
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(activeFullscreenView) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    val third = size.width / 3f
+                                    if (offset.x in third..(third * 2f)) {
+                                        val willPause = !isVideoPaused
+                                        isVideoPaused = willPause
+                                        runVideoJs("if(v.paused){v.play();}else{v.pause();}")
+                                        seekHint = if (willPause) "⏸ 已暫停" else "▶ 繼續播放"
+                                        seekHintTick++
+                                        showHud = true
+                                        hudInteractionTick++
+                                    } else {
+                                        showHud = !showHud
+                                        if (showHud) hudInteractionTick++
+                                    }
+                                },
+                                onDoubleTap = { offset ->
+                                    val third = size.width / 3f
+                                    when {
+                                        offset.x < third -> {
+                                            runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-30)")
+                                            seekHint = "⏪ 快退 30 秒"
+                                            seekHintTick++
+                                        }
+                                        offset.x > third * 2f -> {
+                                            runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+30)")
+                                            seekHint = "⏩ 快進 30 秒"
+                                            seekHintTick++
+                                        }
+                                        else -> {
+                                            val willPause = !isVideoPaused
+                                            isVideoPaused = willPause
+                                            runVideoJs("if(v.paused){v.play();}else{v.pause();}")
+                                            seekHint = if (willPause) "⏸ 已暫停" else "▶ 繼續播放"
+                                            seekHintTick++
+                                            showHud = true
+                                            hudInteractionTick++
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                )
+
                 if (seekHint.isNotBlank()) {
+                    val hintAlign = when {
+                        seekHint.startsWith("⏪") -> Alignment.CenterStart
+                        seekHint.startsWith("⏩") -> Alignment.CenterEnd
+                        else -> Alignment.Center
+                    }
                     Box(
                         modifier = Modifier
-                            .align(if (seekHint.startsWith("⏪")) Alignment.CenterStart else Alignment.CenterEnd)
+                            .align(hintAlign)
                             .padding(horizontal = 42.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color(0xAA000000))
