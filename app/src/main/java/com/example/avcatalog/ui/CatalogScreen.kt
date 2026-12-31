@@ -63,6 +63,7 @@ import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.CatalogHubFetcher
+import com.example.avcatalog.data.DirectoryEntry
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MoviePreviewGallery
 import com.example.avcatalog.data.MoviePreviewImage
@@ -130,8 +131,12 @@ fun CatalogScreen(
     rankingsUpdatedAt: String = "",
     categoryCodesByKey: Map<String, List<VideoCodeEntity>> = emptyMap(),
     hubActresses: List<ActressEntity> = emptyList(),
+    hubStudios: List<DirectoryEntry> = emptyList(),
+    hubSeries: List<DirectoryEntry> = emptyList(),
+    hubDirectors: List<DirectoryEntry> = emptyList(),
     isLoadingHub: Boolean = false,
     hubStatusNote: String = "",
+    onRefreshAllHub: () -> Unit = {},
     onRefreshRankBoard: (String, String) -> Unit = { _, _ -> },
     onRefreshCategory: (String, String) -> Unit = { _, _ -> },
     onRefreshActors: (String) -> Unit = {},
@@ -184,6 +189,12 @@ fun CatalogScreen(
     var detailItem by remember { mutableStateOf<DetailItem?>(null) }
     var readerArticle by remember { mutableStateOf<NewsArticle?>(null) }
 
+    var showAnnouncementDialog by remember { mutableStateOf(false) }
+    var showLuckyDialog by remember { mutableStateOf(false) }
+    var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
+    var directoryExplorerTab by remember { mutableStateOf<String?>(null) }
+
     val queryMatcher = remember(searchText, aliasVersion) {
         nameResolver.buildLocalMatcher(searchText)
     }
@@ -208,25 +219,46 @@ fun CatalogScreen(
         newsArticles.groupingBy { it.sourceId }.eachCount()
     }
 
-    val filteredCodes = remember(
-        codes, searchText, aliasVersion, selectedTab, homeSection, followChip, sortDesc, advFilter
-    ) {
-        val base = codes.filter { item ->
-            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
-            if (!qOk) return@filter false
+    val allDiscoveryPool = remember(codes, rankingsByKey, categoryCodesByKey) {
+        val map = linkedMapOf<String, VideoCodeEntity>()
+        rankingsByKey.values.flatten().forEach { map.putIfAbsent(it.code.uppercase(), it) }
+        categoryCodesByKey.values.flatten().forEach { map.putIfAbsent(it.code.uppercase(), it) }
+        codes.forEach { map.putIfAbsent(it.code.uppercase(), it) }
+        map.values.toList()
+    }
 
-            if (selectedTab == 0 && homeSection == "我的關注") {
-                val chipOk = when (followChip) {
-                    "字幕" -> item.title.contains("中字") || item.category.contains("字幕")
+    val filteredCodes = remember(
+        codes, rankingsByKey, categoryCodesByKey, searchText, aliasVersion, selectedTab, homeSection, followChip, sortDesc, advFilter
+    ) {
+        val sourceList = if (selectedTab == 0 && homeSection == "我的關注") {
+            val remoteForChip = when (followChip) {
+                "字幕" -> categoryCodesByKey["字幕"].orEmpty().ifEmpty { rankingsByKey["TOP250|日榜"].orEmpty() }
+                "巨乳" -> categoryCodesByKey["巨乳"].orEmpty()
+                "無碼" -> categoryCodesByKey["無碼"].orEmpty().ifEmpty { rankingsByKey["無碼|日榜"].orEmpty() }
+                "有碼" -> categoryCodesByKey["有碼"].orEmpty().ifEmpty { rankingsByKey["有碼|日榜"].orEmpty() }
+                else -> rankingsByKey["有碼|日榜"].orEmpty() + rankingsByKey["看熱播|日榜"].orEmpty()
+            }
+            val merged = linkedMapOf<String, VideoCodeEntity>()
+            remoteForChip.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+            codes.filter { item ->
+                when (followChip) {
+                    "字幕" -> item.title.contains("中字") || item.title.contains("字幕") || item.category.contains("字幕")
                     "可播放" -> item.detailUrl.isNotBlank() || item.sourceSite.isNotBlank()
                     "有碼" -> !item.category.contains("無碼")
                     "可下載" -> item.coverUrl.isNotBlank()
                     "巨乳" -> item.title.contains("巨乳") || item.category.contains("巨乳")
-                    "無碼" -> item.category.contains("無碼")
+                    "無碼" -> item.category.contains("無碼") || item.title.contains("無碼")
                     else -> true
                 }
-                if (!chipOk) return@filter false
-            }
+            }.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+            merged.values.toList()
+        } else {
+            codes
+        }
+
+        val base = sourceList.filter { item ->
+            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+            if (!qOk) return@filter false
 
             if (selectedTab == 2) {
                 if (advActorMatcher != null && !advActorMatcher(arrayOf(item.actressName, item.title))) return@filter false
@@ -420,7 +452,25 @@ fun CatalogScreen(
                     onQuickOrOpenFetch = {
                         if (searchText.isNotBlank()) onQuickSearch(searchText) else onOpenFetch()
                     },
-                    onOpenRankTab = { selectedTab = 1 },
+                    onQuickAction = { label ->
+                        when (label) {
+                            "AV資訊" -> {
+                                homeSection = "AV資訊"
+                                if (newsArticles.isEmpty() && !isLoadingNews) onRefreshNews()
+                            }
+                            "看熱播" -> {
+                                rankDomain = "看熱播"
+                                rankPeriod = "日榜"
+                                searchText = ""
+                                selectedTab = 1
+                            }
+                            "公告" -> showAnnouncementDialog = true
+                            "手氣不錯" -> showLuckyDialog = true
+                            "識片", "識演員", "識影片" -> imageRecognitionMode = label
+                            "找磁鏈" -> magnetDialogTarget = searchText.trim() to ""
+                            "系列", "片商", "導演" -> directoryExplorerTab = label
+                        }
+                    },
                     onCardClick = { item ->
                         watchHistory.remove(item.code)
                         watchHistory.add(0, item.code)
@@ -729,8 +779,34 @@ fun CatalogScreen(
                         title = cleanTitle
                     )
                     Text(item.subtitle, color = JdbTextSecondary, fontSize = 13.sp)
-                    if (item.pageUrl.isNotBlank()) {
-                        Text(item.pageUrl, color = JdbTextSecondary, fontSize = 11.sp, maxLines = 2)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            onClick = {
+                                val targetCode = item.code
+                                val targetUrl = item.pageUrl
+                                detailItem = null
+                                magnetDialogTarget = targetCode to targetUrl
+                            }
+                        ) {
+                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("查磁力連結", fontSize = 12.sp)
+                        }
+                        if (item.pageUrl.isNotBlank()) {
+                            Text(
+                                item.pageUrl,
+                                color = JdbTextSecondary,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             },
@@ -777,6 +853,78 @@ fun CatalogScreen(
                 selectedTab = 0
                 onQuickSearch(kw)
             }
+        )
+    }
+
+    if (showAnnouncementDialog) {
+        AnnouncementDialog(
+            rankingsUpdatedAt = rankingsUpdatedAt,
+            newsUpdatedAt = newsUpdatedAt,
+            boardsCount = rankingsByKey.size + categoryCodesByKey.size,
+            actressesCount = mergedActresses.size,
+            newsArticles = newsArticles,
+            localCodesCount = codes.size,
+            onRefreshAll = onRefreshAllHub,
+            onOpenArticle = { readerArticle = it },
+            onDismiss = { showAnnouncementDialog = false }
+        )
+    }
+
+    if (showLuckyDialog) {
+        LuckyPickDialog(
+            pool = allDiscoveryPool,
+            onOpenDetail = { mv ->
+                watchHistory.remove(mv.code)
+                watchHistory.add(0, mv.code)
+                detailItem = mv.toDetailItem()
+            },
+            onOpenMagnet = { mv ->
+                magnetDialogTarget = mv.code to mv.detailUrl
+            },
+            onDismiss = { showLuckyDialog = false }
+        )
+    }
+
+    magnetDialogTarget?.let { (initCode, initUrl) ->
+        MagnetSearchDialog(
+            initialCode = initCode,
+            initialDetailUrl = initUrl,
+            quickCodes = allDiscoveryPool.map { it.code }.distinct().take(12),
+            onDismiss = { magnetDialogTarget = null }
+        )
+    }
+
+    imageRecognitionMode?.let { recMode ->
+        ImageRecognitionDialog(
+            initialMode = recMode,
+            onSearchKeyword = { kw ->
+                searchText = kw
+                homeSection = "全部"
+                selectedTab = 0
+                onQuickSearch(kw)
+            },
+            onDismiss = { imageRecognitionMode = null }
+        )
+    }
+
+    directoryExplorerTab?.let { dirTab ->
+        DirectoryExplorerDialog(
+            initialTab = dirTab,
+            studios = hubStudios,
+            series = hubSeries,
+            directors = hubDirectors,
+            onCardClick = { mv ->
+                watchHistory.remove(mv.code)
+                watchHistory.add(0, mv.code)
+                detailItem = mv.toDetailItem()
+            },
+            onSearchKeyword = { kw ->
+                searchText = kw
+                homeSection = "全部"
+                selectedTab = 0
+                onQuickSearch(kw)
+            },
+            onDismiss = { directoryExplorerTab = null }
         )
     }
 }
@@ -1441,7 +1589,7 @@ private fun HomeTabContent(
     sortDesc: Boolean,
     onToggleSort: () -> Unit,
     onQuickOrOpenFetch: () -> Unit,
-    onOpenRankTab: () -> Unit,
+    onQuickAction: (String) -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit,
     newsArticles: List<NewsArticle>,
     allNewsTotal: Int,
@@ -1458,7 +1606,19 @@ private fun HomeTabContent(
     onNewsArticleClick: (NewsArticle) -> Unit,
     onSearchFromNews: (String) -> Unit
 ) {
-    val quickActions = listOf("AV資訊", "看熱播", "公告", "手氣不錯", "識片", "找磁鏈", "識演員", "識影片", "系列", "片商", "導演")
+    val quickActions = listOf(
+        "AV資訊" to Icons.Default.Article,
+        "看熱播" to Icons.Default.LocalFireDepartment,
+        "公告" to Icons.Default.Campaign,
+        "手氣不錯" to Icons.Default.Casino,
+        "識片" to Icons.Default.ImageSearch,
+        "找磁鏈" to Icons.Default.Link,
+        "識演員" to Icons.Default.FaceRetouchingNatural,
+        "識影片" to Icons.Default.VideoLibrary,
+        "系列" to Icons.Default.CollectionsBookmark,
+        "片商" to Icons.Default.Business,
+        "導演" to Icons.Default.MovieCreation
+    )
     val followChips = listOf("字幕", "可播放", "有碼", "可下載", "巨乳", "無碼")
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1469,19 +1629,11 @@ private fun HomeTabContent(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            quickActions.forEach { label ->
-                val isNewsBtn = label == "AV資訊"
-                val activeNews = isNewsBtn && homeSection == "AV資訊"
+            quickActions.forEach { (label, icon) ->
+                val activeNews = label == "AV資訊" && homeSection == "AV資訊"
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable {
-                        when (label) {
-                            "AV資訊", "公告" -> onHomeSectionChange("AV資訊")
-                            "看熱播" -> onOpenRankTab()
-                            "找磁鏈", "識片", "識演員" -> onQuickOrOpenFetch()
-                            else -> onHomeSectionChange(if (homeSection == "全部") "我的關注" else "全部")
-                        }
-                    }
+                    modifier = Modifier.clickable { onQuickAction(label) }
                 ) {
                     Box(
                         modifier = Modifier
@@ -1491,7 +1643,7 @@ private fun HomeTabContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.Bolt,
+                            imageVector = icon,
                             contentDescription = label,
                             tint = if (activeNews) Color.White else JdbBlue,
                             modifier = Modifier.size(20.dp)

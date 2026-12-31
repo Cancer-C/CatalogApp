@@ -14,7 +14,10 @@ data class CatalogHubData(
     val updatedAt: String = "",
     val boards: Map<String, List<VideoCodeEntity>> = emptyMap(),
     val categories: Map<String, List<VideoCodeEntity>> = emptyMap(),
-    val actresses: List<ActressEntity> = emptyList()
+    val actresses: List<ActressEntity> = emptyList(),
+    val studios: List<DirectoryEntry> = emptyList(),
+    val series: List<DirectoryEntry> = emptyList(),
+    val directors: List<DirectoryEntry> = emptyList()
 )
 
 object CatalogHubFetcher {
@@ -102,12 +105,41 @@ object CatalogHubFetcher {
             }
         }
 
+        val studios = parseDirectoryArray(root.optJSONArray("studios"), "片商")
+        val series = parseDirectoryArray(root.optJSONArray("series"), "系列")
+        val directors = parseDirectoryArray(root.optJSONArray("directors"), "導演")
+
         return CatalogHubData(
             updatedAt = updatedAt,
             boards = boards,
             categories = categories,
-            actresses = actresses
+            actresses = actresses,
+            studios = studios,
+            series = series,
+            directors = directors
         )
+    }
+
+    private fun parseDirectoryArray(arr: JSONArray?, defaultType: String): List<DirectoryEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            val seen = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                val url = obj.optString("url").trim()
+                if (name.isEmpty() || !seen.add(ScriptConverter.foldForMatch(name))) continue
+                add(
+                    DirectoryEntry(
+                        id = obj.optString("id").trim(),
+                        name = name,
+                        url = url.ifBlank { "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/search/${encode(name)}" },
+                        type = obj.optString("type").trim().ifBlank { defaultType },
+                        note = obj.optString("note").trim()
+                    )
+                )
+            }
+        }
     }
 
     private fun parseMovieMap(obj: JSONObject?): Map<String, List<VideoCodeEntity>> {

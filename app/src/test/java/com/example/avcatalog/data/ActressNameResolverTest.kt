@@ -292,4 +292,33 @@ class ActressNameResolverTest {
         assertEquals("ライリー・リード", JavBusFetcher.cleanActressName("ライリー・リード 無碼"))
         assertEquals("白石真琴", JavBusFetcher.cleanActressName("白石真琴 有碼"))
     }
+
+    @Test
+    fun featureToolsFetcherParsesMagnetsAndCodes() {
+        val sampleRss = """
+            <rss><channel>
+              <item>
+                <title>IPZZ-965-C 1080p 中文字幕.mp4</title>
+                <nyaa:infoHash>0123456789abcdef0123456789abcdef01234567</nyaa:infoHash>
+                <nyaa:size>5.2 GiB</nyaa:size>
+                <nyaa:seeders>42</nyaa:seeders>
+                <pubDate>Wed, 30 Dec 2026 10:00:00 +0000</pubDate>
+              </item>
+            </channel></rss>
+        """.trimIndent()
+        val mags = FeatureToolsFetcher.parseNyaaRssXml(sampleRss)
+        assertEquals(1, mags.size)
+        assertTrue(mags[0].magnetUrl.startsWith("magnet:?xt=urn:btih:0123456789abcdef"))
+        assertTrue(mags[0].hasSubtitle)
+        assertTrue(mags[0].isHd)
+        assertEquals(42, mags[0].seeders)
+
+        val codes = FeatureToolsFetcher.extractCodesFromText("screenshot_IPZZ-965_frame02.jpg FC2-PPV-1234567")
+        assertTrue("IPZZ-965" in codes)
+        assertTrue("FC2-PPV-1234567" in codes)
+
+        val links = FeatureToolsFetcher.buildEngineLinks("https://example.com/test.jpg")
+        assertTrue(links.size >= 5)
+        assertTrue(links[0].url.contains("yandex.com"))
+    }
 }

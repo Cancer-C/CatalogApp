@@ -356,8 +356,15 @@ class MainActivity : ComponentActivity() {
                     rankingsUpdatedAt = hubData.updatedAt,
                     categoryCodesByKey = hubData.categories,
                     hubActresses = hubData.actresses,
+                    hubStudios = hubData.studios,
+                    hubSeries = hubData.series,
+                    hubDirectors = hubData.directors,
                     isLoadingHub = isLoadingHub,
                     hubStatusNote = hubStatusNote,
+                    onRefreshAllHub = {
+                        refreshCloudHub()
+                        refreshNews()
+                    },
                     onRefreshRankBoard = refreshRankBoard,
                     onRefreshCategory = refreshCategory,
                     onRefreshActors = refreshActors,

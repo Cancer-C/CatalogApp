@@ -528,16 +528,93 @@ def main() -> None:
         a["id"] = idx
     print(f"[INFO] actresses total: {len(actresses)}")
 
+    # 4. Harvest real studios, series, and directors from live movie detail pages
+    prev_studios = existing.get("studios", []) if isinstance(existing.get("studios"), list) else []
+    prev_series = existing.get("series", []) if isinstance(existing.get("series"), list) else []
+    prev_directors = existing.get("directors", []) if isinstance(existing.get("directors"), list) else []
+
+    studios_map: dict[str, dict] = {
+        str(x.get("name", "")).strip(): dict(x) for x in prev_studios if isinstance(x, dict) and x.get("name")
+    }
+    series_map: dict[str, dict] = {
+        str(x.get("name", "")).strip(): dict(x) for x in prev_series if isinstance(x, dict) and x.get("name")
+    }
+    directors_map: dict[str, dict] = {
+        str(x.get("name", "")).strip(): dict(x) for x in prev_directors if isinstance(x, dict) and x.get("name")
+    }
+
+    sample_movies = (
+        boards.get("有碼|日榜", [])[:14]
+        + boards.get("有碼|周榜", [])[:8]
+        + boards.get("無碼|日榜", [])[:6]
+    )
+    seen_detail: set[str] = set()
+    for mv in sample_movies:
+        d_url = (mv.get("detailUrl") or "").strip()
+        if not d_url or d_url in seen_detail:
+            continue
+        seen_detail.add(d_url)
+        try:
+            d_html = fetch_html(d_url, cookie=cookie, timeout=12)
+            if "error code: 1015" in d_html.lower():
+                break
+            dsoup = BeautifulSoup(d_html, "html.parser")
+            for a in dsoup.select("a[href*='/studio/']"):
+                name = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+                href = urllib.parse.urljoin(d_url, (a.get("href") or "").strip())
+                if name and href and name not in studios_map:
+                    studios_map[name] = {
+                        "id": href.rstrip("/").split("/")[-1],
+                        "name": name,
+                        "url": href,
+                        "type": "片商",
+                        "note": f"代表作：{mv.get('code', '')}",
+                    }
+            for a in dsoup.select("a[href*='/series/']"):
+                name = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+                href = urllib.parse.urljoin(d_url, (a.get("href") or "").strip())
+                if name and href and name not in series_map:
+                    series_map[name] = {
+                        "id": href.rstrip("/").split("/")[-1],
+                        "name": name,
+                        "url": href,
+                        "type": "系列",
+                        "note": f"代表作：{mv.get('code', '')}",
+                    }
+            for a in dsoup.select("a[href*='/director/']"):
+                name = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+                href = urllib.parse.urljoin(d_url, (a.get("href") or "").strip())
+                if name and href and name not in directors_map:
+                    directors_map[name] = {
+                        "id": href.rstrip("/").split("/")[-1],
+                        "name": name,
+                        "url": href,
+                        "type": "導演",
+                        "note": f"代表作：{mv.get('code', '')}",
+                    }
+            time.sleep(0.25)
+        except Exception as exc:
+            print(f"[WARN] detail meta {d_url} failed: {exc}")
+
+    studios = list(studios_map.values())[:60]
+    series = list(series_map.values())[:60]
+    directors = list(directors_map.values())[:60]
+    print(f"[INFO] directories: studios={len(studios)}, series={len(series)}, directors={len(directors)}")
+
     payload = {
         "updatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "boards": boards,
         "categories": categories,
         "actresses": actresses,
+        "studios": studios,
+        "series": series,
+        "directors": directors,
     }
     OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
         f"Wrote {OUT_PATH}: boards={sum(len(v) for v in boards.values())}, "
-        f"categories={sum(len(v) for v in categories.values())}, actresses={len(actresses)}"
+        f"categories={sum(len(v) for v in categories.values())}, actresses={len(actresses)}, "
+        f"studios={len(studios)}, series={len(series)}, directors={len(directors)}"
     )
 
 
