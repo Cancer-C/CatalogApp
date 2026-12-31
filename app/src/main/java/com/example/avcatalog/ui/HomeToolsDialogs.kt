@@ -841,6 +841,7 @@ fun MagnetSearchDialog(
 
                             function runClean() {
                                 if (isCloudflarePage()) return;
+                                if (document.fullscreenElement || document.webkitFullscreenElement) return;
                                 ensureBaseStyle();
 
                                 var player = findRealPlayer();
@@ -1031,6 +1032,69 @@ fun MagnetSearchDialog(
 
         val activeFullscreenView = fullscreenView
         if (activeFullscreenView != null) {
+            var showHud by remember(activeFullscreenView) { mutableStateOf(true) }
+            var hudInteractionTick by remember(activeFullscreenView) { mutableIntStateOf(0) }
+            var isVideoPaused by remember(activeFullscreenView) { mutableStateOf(false) }
+            var currentSec by remember(activeFullscreenView) { mutableFloatStateOf(0f) }
+            var durationSec by remember(activeFullscreenView) { mutableFloatStateOf(0f) }
+            var isSeeking by remember(activeFullscreenView) { mutableStateOf(false) }
+            var seekValue by remember(activeFullscreenView) { mutableFloatStateOf(0f) }
+
+            val jsGetVideo = """
+                (function(){
+                    var vs = document.querySelectorAll('video');
+                    var best = null, area = 0;
+                    for (var i = 0; i < vs.length; i++) {
+                        var v = vs[i];
+                        if (!isNaN(v.duration) && v.duration > 0) {
+                            var r = v.getBoundingClientRect();
+                            var a = r.width * r.height;
+                            if (a >= area) { area = a; best = v; }
+                        }
+                    }
+                    return best || document.querySelector('video');
+                })()
+            """.trimIndent()
+
+            fun pollVideoState() {
+                watchWebViewRef?.evaluateJavascript(
+                    "(function(){var v=$jsGetVideo;if(!v)return '';return (v.paused?'1':'0')+','+(v.currentTime||0)+','+(isFinite(v.duration)?v.duration:0);})();"
+                ) { raw ->
+                    val cleaned = raw?.trim()?.trim('"').orEmpty()
+                    val parts = cleaned.split(",")
+                    if (parts.size == 3) {
+                        isVideoPaused = parts[0] == "1"
+                        if (!isSeeking) {
+                            currentSec = parts[1].toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+                        }
+                        durationSec = parts[2].toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+                    }
+                }
+            }
+
+            fun runVideoJs(action: String) {
+                hudInteractionTick++
+                watchWebViewRef?.evaluateJavascript(
+                    "(function(){var v=$jsGetVideo;if(!v)return;$action;})();"
+                ) {
+                    pollVideoState()
+                }
+            }
+
+            LaunchedEffect(activeFullscreenView) {
+                while (true) {
+                    pollVideoState()
+                    kotlinx.coroutines.delay(500L)
+                }
+            }
+
+            LaunchedEffect(showHud, hudInteractionTick, isVideoPaused) {
+                if (showHud && !isVideoPaused) {
+                    kotlinx.coroutines.delay(4_000L)
+                    showHud = false
+                }
+            }
+
             DisposableEffect(activeFullscreenView) {
                 onDispose {
                     setSystemBarsHidden(false)
@@ -1041,6 +1105,13 @@ fun MagnetSearchDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    ) {
+                        showHud = !showHud
+                        if (showHud) hudInteractionTick++
+                    }
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -1058,9 +1129,160 @@ fun MagnetSearchDialog(
                         }
                     }
                 )
+
+                if (showHud) {
+                    // Top bar: exit fullscreen button
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(Color(0x88000000))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = codeInput.ifBlank { "全屏播放" },
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x55FFFFFF))
+                                .clickable { exitVideoFullscreen() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FullscreenExit,
+                                contentDescription = "退出全屏",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text("退出全屏", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Center controls: -10s, play/pause, +10s
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-10)") },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Replay10,
+                                contentDescription = "快退10秒",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { runVideoJs("if(v.paused){v.play();}else{v.pause();}") },
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xBB000000))
+                        ) {
+                            Icon(
+                                imageVector = if (isVideoPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = if (isVideoPaused) "播放" else "暫停",
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+10)")
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forward10,
+                                contentDescription = "快進10秒",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+
+                    // Bottom bar: progress slider + time readout
+                    if (durationSec > 0f) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(Color(0x88000000))
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = formatVideoSeconds(if (isSeeking) seekValue else currentSec),
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+                            Slider(
+                                value = (if (isSeeking) seekValue else currentSec).coerceIn(0f, durationSec),
+                                onValueChange = { v ->
+                                    isSeeking = true
+                                    seekValue = v
+                                    hudInteractionTick++
+                                },
+                                onValueChangeFinished = {
+                                    val target = seekValue
+                                    isSeeking = false
+                                    currentSec = target
+                                    runVideoJs("v.currentTime=$target")
+                                },
+                                valueRange = 0f..durationSec,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = ToolBlue,
+                                    activeTrackColor = ToolBlue,
+                                    inactiveTrackColor = Color(0x66FFFFFF)
+                                )
+                            )
+                            Text(
+                                text = formatVideoSeconds(durationSec),
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
             }
         }
         }
+    }
+}
+
+private fun formatVideoSeconds(seconds: Float): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", m, s)
     }
 }
 
