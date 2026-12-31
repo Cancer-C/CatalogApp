@@ -591,7 +591,6 @@ object FeatureToolsFetcher {
     fun buildOnlineWatchSources(rawCode: String): List<OnlineWatchSource> {
         val code = rawCode.trim().uppercase()
         val slug = code.lowercase()
-        val enc = if (code.isNotEmpty()) encode(code) else ""
         return listOf(
             OnlineWatchSource(
                 name = "Jable",
@@ -602,16 +601,6 @@ object FeatureToolsFetcher {
                 name = "MissAV",
                 badge = "中字線路",
                 url = if (code.isNotEmpty()) "https://missav.ws/cn/$slug" else "https://missav.ws/cn"
-            ),
-            OnlineWatchSource(
-                name = "SupJav",
-                badge = "多源備用",
-                url = if (code.isNotEmpty()) "https://supjav.com/zh/?s=$enc" else "https://supjav.com/zh/"
-            ),
-            OnlineWatchSource(
-                name = "JavGG",
-                badge = "FC2/無碼",
-                url = if (code.isNotEmpty()) "https://javgg.net/?s=$enc" else "https://javgg.net/"
             )
         )
     }
