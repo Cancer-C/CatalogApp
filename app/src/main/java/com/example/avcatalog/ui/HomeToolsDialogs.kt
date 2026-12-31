@@ -49,8 +49,10 @@ import com.example.avcatalog.data.ImageRecognitionResult
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MagnetItem
 import com.example.avcatalog.data.NewsArticle
+import com.example.avcatalog.data.OnlineWatchSource
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
+import com.example.avcatalog.data.WatchSourceStatus
 import android.webkit.WebSettings
 import kotlinx.coroutines.launch
 
@@ -344,12 +346,43 @@ fun MagnetSearchDialog(
     var statusText by remember { mutableStateOf("") }
     var noticeText by remember { mutableStateOf("") }
 
-    // In-App Online Player state (replaces crashing jlibtorrent downloader)
+    // In-App Online Player state (only shows verified available sources by default)
     var watchSourceIndex by remember { mutableIntStateOf(0) }
     var watchLoadingProgress by remember { mutableIntStateOf(0) }
     var watchWebViewRef by remember { mutableStateOf<WebView?>(null) }
-    val watchSources = remember(codeInput) { FeatureToolsFetcher.buildOnlineWatchSources(codeInput) }
-    val currentWatchUrl = watchSources.getOrNull(watchSourceIndex)?.url ?: "https://missav.ws/cn"
+    var isProbingSources by remember { mutableStateOf(false) }
+    var probedWatchSources by remember(codeInput) {
+        mutableStateOf<List<OnlineWatchSource>>(emptyList())
+    }
+    var showGatedSources by remember { mutableStateOf(false) }
+    var selectedManualUrl by remember { mutableStateOf<String?>(null) }
+
+    val availableSources = remember(probedWatchSources) {
+        probedWatchSources.filter { it.status == WatchSourceStatus.AVAILABLE }
+    }
+    val gatedSources = remember(probedWatchSources) {
+        probedWatchSources.filter { it.status == WatchSourceStatus.NEEDS_VERIFICATION }
+    }
+    val hiddenCount = remember(probedWatchSources) {
+        probedWatchSources.count { it.status == WatchSourceStatus.NOT_FOUND }
+    }
+    val currentWatchUrl = selectedManualUrl
+        ?: availableSources.getOrNull(watchSourceIndex)?.url
+        ?: ""
+
+    fun probeSourcesFor(target: String) {
+        val clean = target.trim().uppercase()
+        if (clean.isEmpty()) return
+        scope.launch {
+            isProbingSources = true
+            showGatedSources = false
+            selectedManualUrl = null
+            watchSourceIndex = 0
+            val checked = FeatureToolsFetcher.probeOnlineWatchSources(clean)
+            probedWatchSources = checked
+            isProbingSources = false
+        }
+    }
 
     fun triggerSearch(target: String, detailUrl: String = "") {
         val clean = target.trim().uppercase()
@@ -375,8 +408,12 @@ fun MagnetSearchDialog(
     }
 
     LaunchedEffect(initialCode, initialTab) {
-        if (initialCode.isNotBlank() && initialTab == 0) {
-            triggerSearch(initialCode, initialDetailUrl)
+        if (initialCode.isNotBlank()) {
+            if (initialTab == 0) {
+                triggerSearch(initialCode, initialDetailUrl)
+            } else {
+                probeSourcesFor(initialCode)
+            }
         }
     }
 
@@ -569,112 +606,203 @@ fun MagnetSearchDialog(
                         }
                     }
                 } else {
-                    // Tab 1: Built-in In-App Online Video Player (WebView, zero native crashes!)
+                    // Tab 1: Built-in In-App Online Video Player (filters out dead/missing sources)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(
                             value = codeInput,
                             onValueChange = { codeInput = it },
-                            placeholder = { Text("輸入番號播放（如 IPZZ-965 / FC2-PPV-5031834）", fontSize = 12.sp) },
+                            placeholder = { Text("輸入番號檢測可用片源（如 YMDS-319）", fontSize = 12.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         Button(
+                            enabled = !isProbingSources && codeInput.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                            onClick = {
-                                val nextUrl = FeatureToolsFetcher.buildOnlineWatchSources(codeInput)
-                                    .getOrNull(watchSourceIndex)?.url ?: currentWatchUrl
-                                watchWebViewRef?.loadUrl(nextUrl)
-                            }
+                            onClick = { probeSourcesFor(codeInput) }
                         ) {
-                            Text("播放", fontSize = 12.sp)
+                            Text(if (isProbingSources) "檢測中" else "檢測片源", fontSize = 12.sp)
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        watchSources.forEachIndexed { idx, src ->
-                            val selected = idx == watchSourceIndex
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) ToolBlue else ToolSurface)
-                                    .clickable {
-                                        watchSourceIndex = idx
-                                        watchWebViewRef?.loadUrl(src.url)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    if (isProbingSources) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(color = ToolBlue, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                            Text("正在檢測哪些站點收錄「$codeInput」且可直接播放...", fontSize = 11.sp, color = ToolBlue)
+                        }
+                    }
+
+                    if (availableSources.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            availableSources.forEachIndexed { idx, src ->
+                                val selected = selectedManualUrl == null && idx == watchSourceIndex
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) ToolBlue else ToolSurface)
+                                        .clickable {
+                                            selectedManualUrl = null
+                                            watchSourceIndex = idx
+                                            watchWebViewRef?.loadUrl(src.url)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "${src.name}·${src.badge}",
+                                        color = if (selected) Color.White else ToolTextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (currentWatchUrl.isBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ToolSurface)
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val titleMsg = when {
+                                    isProbingSources -> "正在檢測「$codeInput」可用片源..."
+                                    codeInput.isBlank() -> "請輸入番號並點擊「檢測片源」"
+                                    gatedSources.isNotEmpty() -> "暫未找到可免驗證直連播放的片源"
+                                    else -> "未在目前線路找到「$codeInput」的片源"
+                                }
+                                Text(titleMsg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary)
+
+                                if (!isProbingSources && (hiddenCount > 0 || gatedSources.isNotEmpty())) {
+                                    Text(
+                                        text = "已自動隱藏 $hiddenCount 個無片源／無效站點。" +
+                                            if (gatedSources.isNotEmpty()) "其餘 ${gatedSources.size} 個站點啟用了 Cloudflare 真人驗證，無法自動跳過。" else "",
+                                        fontSize = 12.sp,
+                                        color = ToolTextSecondary
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (gatedSources.isNotEmpty()) {
+                                        OutlinedButton(onClick = { showGatedSources = !showGatedSources }) {
+                                            Text(
+                                                text = if (showGatedSources) "隱藏需驗證站點" else "查看需驗證站點 (${gatedSources.size})",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                                        onClick = { triggerSearch(codeInput, initialDetailUrl) }
+                                    ) {
+                                        Text("改搜磁鏈", fontSize = 12.sp)
+                                    }
+                                }
+
+                                if (showGatedSources && gatedSources.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        gatedSources.forEach { src ->
+                                            OutlinedButton(
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                onClick = { selectedManualUrl = src.url }
+                                            ) {
+                                                Text("${src.name}（需驗證）", fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (selectedManualUrl != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("當前站點可能需要手動完成真人驗證", fontSize = 11.sp, color = ToolOrange)
                                 Text(
-                                    text = "${src.name}·${src.badge}",
-                                    color = if (selected) Color.White else ToolTextSecondary,
+                                    text = "返回列表",
                                     fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    color = ToolBlue,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.clickable { selectedManualUrl = null }
                                 )
                             }
                         }
-                    }
 
-                    if (watchLoadingProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { watchLoadingProgress / 100f },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = ToolBlue,
-                            trackColor = ToolBlueSoft
+                        if (watchLoadingProgress in 1..99) {
+                            LinearProgressIndicator(
+                                progress = { watchLoadingProgress / 100f },
+                                modifier = Modifier.fillMaxWidth().height(2.dp),
+                                color = ToolBlue,
+                                trackColor = ToolBlueSoft
+                            )
+                        }
+
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                runCatching {
+                                    watchWebViewRef?.stopLoading()
+                                    watchWebViewRef?.destroy()
+                                }
+                                watchWebViewRef = null
+                            }
+                        }
+
+                        AndroidView(
+                            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = false
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    settings.builtInZoomControls = true
+                                    settings.displayZoomControls = false
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                    settings.userAgentString =
+                                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                    CookieManager.getInstance().setAcceptCookie(true)
+                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val u = request?.url?.toString().orEmpty()
+                                            return !(u.startsWith("http://") || u.startsWith("https://"))
+                                        }
+                                    }
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                            watchLoadingProgress = newProgress
+                                        }
+                                    }
+                                    tag = currentWatchUrl
+                                    watchWebViewRef = this
+                                    loadUrl(currentWatchUrl)
+                                }
+                            },
+                            update = { wv ->
+                                watchWebViewRef = wv
+                                if (wv.tag != currentWatchUrl) {
+                                    wv.tag = currentWatchUrl
+                                    wv.loadUrl(currentWatchUrl)
+                                }
+                            }
                         )
                     }
-
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            runCatching {
-                                watchWebViewRef?.stopLoading()
-                                watchWebViewRef?.destroy()
-                            }
-                            watchWebViewRef = null
-                        }
-                    }
-
-                    AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = false
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                settings.builtInZoomControls = true
-                                settings.displayZoomControls = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                settings.userAgentString =
-                                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-                                CookieManager.getInstance().setAcceptCookie(true)
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                        val u = request?.url?.toString().orEmpty()
-                                        return !(u.startsWith("http://") || u.startsWith("https://"))
-                                    }
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        watchLoadingProgress = newProgress
-                                    }
-                                }
-                                tag = currentWatchUrl
-                                watchWebViewRef = this
-                                loadUrl(currentWatchUrl)
-                            }
-                        },
-                        update = { wv ->
-                            watchWebViewRef = wv
-                            if (wv.tag != currentWatchUrl) {
-                                wv.tag = currentWatchUrl
-                                wv.loadUrl(currentWatchUrl)
-                            }
-                        }
-                    )
                 }
             }
         }

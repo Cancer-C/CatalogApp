@@ -40,10 +40,18 @@ data class ReverseSearchEngineLink(
     val url: String
 )
 
+enum class WatchSourceStatus {
+    UNKNOWN,
+    AVAILABLE,
+    NEEDS_VERIFICATION,
+    NOT_FOUND
+}
+
 data class OnlineWatchSource(
     val name: String,
     val badge: String,
-    val url: String
+    val url: String,
+    val status: WatchSourceStatus = WatchSourceStatus.UNKNOWN
 )
 
 data class RecognizedWebResult(
@@ -582,27 +590,23 @@ object FeatureToolsFetcher {
 
     fun buildOnlineWatchSources(rawCode: String): List<OnlineWatchSource> {
         val code = rawCode.trim().uppercase()
+        val slug = code.lowercase()
         val enc = if (code.isNotEmpty()) encode(code) else ""
         return listOf(
             OnlineWatchSource(
                 name = "MissAV",
                 badge = "高清線路",
-                url = if (code.isNotEmpty()) "https://missav.ws/cn/search/$enc" else "https://missav.ws/cn"
+                url = if (code.isNotEmpty()) "https://missav.ws/cn/$slug" else "https://missav.ws/cn"
             ),
             OnlineWatchSource(
                 name = "Jable",
-                badge = "穩定免登",
-                url = if (code.isNotEmpty()) "https://jable.tv/search/$enc/" else "https://jable.tv/"
+                badge = "中字線路",
+                url = if (code.isNotEmpty()) "https://jable.tv/videos/$slug/" else "https://jable.tv/"
             ),
             OnlineWatchSource(
                 name = "SupJav",
-                badge = "中字多源",
+                badge = "多源備用",
                 url = if (code.isNotEmpty()) "https://supjav.com/zh/?s=$enc" else "https://supjav.com/zh/"
-            ),
-            OnlineWatchSource(
-                name = "123AV",
-                badge = "備用線路",
-                url = if (code.isNotEmpty()) "https://123av.com/zh/search?keyword=$enc" else "https://123av.com/zh"
             ),
             OnlineWatchSource(
                 name = "JavGG",
@@ -610,6 +614,62 @@ object FeatureToolsFetcher {
                 url = if (code.isNotEmpty()) "https://javgg.net/?s=$enc" else "https://javgg.net/"
             )
         )
+    }
+
+    /**
+     * Checks which candidate sources actually contain the requested code and are directly accessible.
+     * Does NOT bypass CAPTCHAs or Cloudflare human verification: gated sites are marked NEEDS_VERIFICATION.
+     */
+    suspend fun probeOnlineWatchSources(rawCode: String): List<OnlineWatchSource> = withContext(Dispatchers.IO) {
+        val code = rawCode.trim().uppercase()
+        val base = buildOnlineWatchSources(code)
+        if (code.isEmpty()) return@withContext base
+
+        val normalizedNoDash = code.replace("-", "").lowercase()
+        val codeLow = code.lowercase()
+
+        base.map { src ->
+            runCatching {
+                val conn = (URL(src.url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 6_000
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    )
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7")
+                }
+                val statusCode = conn.responseCode
+                val body = runCatching {
+                    val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+                    stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+                conn.disconnect()
+
+                val low = body.lowercase()
+                val isChallenge = statusCode in listOf(403, 503) ||
+                    low.contains("cf-turnstile") ||
+                    low.contains("just a moment") ||
+                    low.contains("attention required") ||
+                    low.contains("安全验证") ||
+                    low.contains("请验证您是真人")
+
+                when {
+                    isChallenge -> src.copy(status = WatchSourceStatus.NEEDS_VERIFICATION, badge = "需真人驗證")
+                    statusCode == 404 -> src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "無片源")
+                    statusCode in 200..299 && (low.contains(codeLow) || low.contains(normalizedNoDash)) ->
+                        src.copy(status = WatchSourceStatus.AVAILABLE, badge = "可直連")
+                    statusCode in 200..299 ->
+                        src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "未收錄")
+                    else -> src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "暫不可用")
+                }
+            }.getOrElse {
+                src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "連線失敗")
+            }
+        }
     }
 
     fun extractCodesFromText(text: String): List<String> {
