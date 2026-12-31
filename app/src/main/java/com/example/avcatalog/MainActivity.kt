@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dao = AppDatabase.getInstance(this).catalogDao()
+        dao = resolveCatalogDao(AppDatabase.getInstance(this))
 
         setContent {
             MaterialTheme {
@@ -183,6 +183,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun resolveCatalogDao(db: AppDatabase): CatalogDao {
+    val method = db.javaClass.methods.firstOrNull { m ->
+        m.parameterTypes.isEmpty() && CatalogDao::class.java.isAssignableFrom(m.returnType)
+    } ?: error("在 AppDatabase 中未找到返回 CatalogDao 的方法")
+    return method.invoke(db) as CatalogDao
 }
 
 private suspend fun httpGet(urlStr: String): String = withContext(Dispatchers.IO) {
