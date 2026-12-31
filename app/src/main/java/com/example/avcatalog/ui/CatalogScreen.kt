@@ -136,6 +136,7 @@ fun CatalogScreen(
     var homeSection by rememberSaveable { mutableStateOf("全部") }
     var followChip by rememberSaveable { mutableStateOf("字幕") }
     var sortDesc by rememberSaveable { mutableStateOf(true) }
+    var selectedNewsCategoryId by rememberSaveable { mutableStateOf("all") }
     var selectedNewsSourceId by rememberSaveable { mutableStateOf("all") }
 
     val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "歐美", "FC2")
@@ -164,14 +165,18 @@ fun CatalogScreen(
         if (advFilter.actorFilter == "不限") null else nameResolver.buildLocalMatcher(advFilter.actorFilter)
     }
 
-    val filteredNews = remember(newsArticles, selectedNewsSourceId, searchText, aliasVersion) {
+    val filteredNews = remember(newsArticles, selectedNewsCategoryId, selectedNewsSourceId, searchText, aliasVersion) {
         newsArticles.filter { art ->
+            val catOk = selectedNewsCategoryId == "all" || art.categoryId == selectedNewsCategoryId
             val srcOk = selectedNewsSourceId == "all" || art.sourceId == selectedNewsSourceId
             val qOk = queryMatcher(
-                arrayOf(art.title, art.summary, art.sourceName, art.extractedCodes.joinToString(" "))
+                arrayOf(art.title, art.summary, art.sourceName, art.categoryName, art.extractedCodes.joinToString(" "))
             )
-            srcOk && qOk
+            catOk && srcOk && qOk
         }
+    }
+    val newsCountsByCategory = remember(newsArticles) {
+        newsArticles.groupingBy { it.categoryId }.eachCount()
     }
     val newsCountsBySource = remember(newsArticles) {
         newsArticles.groupingBy { it.sourceId }.eachCount()
@@ -363,11 +368,17 @@ fun CatalogScreen(
                     },
                     newsArticles = filteredNews,
                     allNewsTotal = newsArticles.size,
+                    newsCountsByCategory = newsCountsByCategory,
                     newsCountsBySource = newsCountsBySource,
+                    selectedNewsCategoryId = selectedNewsCategoryId,
                     selectedNewsSourceId = selectedNewsSourceId,
                     isLoadingNews = isLoadingNews,
                     newsUpdatedAt = newsUpdatedAt,
                     newsStatusNote = newsStatusNote,
+                    onSelectNewsCategory = { cat ->
+                        selectedNewsCategoryId = cat
+                        selectedNewsSourceId = "all"
+                    },
                     onSelectNewsSource = { selectedNewsSourceId = it },
                     onRefreshNews = onRefreshNews,
                     onNewsArticleClick = { readerArticle = it },
@@ -902,11 +913,14 @@ private fun HomeTabContent(
     onCardClick: (VideoCodeEntity) -> Unit,
     newsArticles: List<NewsArticle>,
     allNewsTotal: Int,
+    newsCountsByCategory: Map<String, Int>,
     newsCountsBySource: Map<String, Int>,
+    selectedNewsCategoryId: String,
     selectedNewsSourceId: String,
     isLoadingNews: Boolean,
     newsUpdatedAt: String,
     newsStatusNote: String,
+    onSelectNewsCategory: (String) -> Unit,
     onSelectNewsSource: (String) -> Unit,
     onRefreshNews: () -> Unit,
     onNewsArticleClick: (NewsArticle) -> Unit,
@@ -998,11 +1012,14 @@ private fun HomeTabContent(
             Box(modifier = Modifier.weight(1f)) {
                 NewsFeedPanel(
                     articles = newsArticles,
+                    allArticlesCountByCategory = newsCountsByCategory,
                     allArticlesCountBySource = newsCountsBySource,
+                    selectedCategoryId = selectedNewsCategoryId,
                     selectedSourceId = selectedNewsSourceId,
                     isLoading = isLoadingNews,
                     updatedAt = newsUpdatedAt,
                     statusNote = newsStatusNote,
+                    onSelectCategory = onSelectNewsCategory,
                     onSelectSource = onSelectNewsSource,
                     onRefresh = onRefreshNews,
                     onArticleClick = onNewsArticleClick,

@@ -43,16 +43,30 @@ private val NewsBg = Color(0xFFFFFFFF)
 private val NewsSurface = Color(0xFFF5F6F8)
 private val NewsBorder = Color(0xFFEAECEF)
 private val NewsBlue = Color(0xFF2F7CF6)
-private val NewsBlueSoft = Color(0xFFEBF2FE)
 private val NewsTextPrimary = Color(0xFF222222)
 private val NewsTextSecondary = Color(0xFF8C939D)
 
+private fun categoryAccentColor(categoryId: String): Color = when (categoryId) {
+    "news" -> Color(0xFF2F7CF6)
+    "ranking" -> Color(0xFFEF6C00)
+    "pedia" -> Color(0xFF00897B)
+    "gossip" -> Color(0xFFC2185B)
+    else -> NewsBlue
+}
+
 private fun sourceAccentColor(sourceId: String): Color = when (sourceId) {
     "avno1tw" -> Color(0xFF2F7CF6)
-    "playno1" -> Color(0xFFEF6C00)
+    "playno1" -> Color(0xFF1976D2)
+    "idolblog" -> Color(0xFF5C6BC0)
+    "avrankingmtm" -> Color(0xFFEF6C00)
+    "zetsubou" -> Color(0xFFE64A19)
+    "mygreatjav" -> Color(0xFFF57C00)
+    "sfunhk" -> Color(0xFF00897B)
+    "avleague" -> Color(0xFF00ACC1)
+    "avshuju" -> Color(0xFF2E7D32)
+    "panpan" -> Color(0xFFC2185B)
     "clickme" -> Color(0xFFD81B60)
-    "idolblog" -> Color(0xFF7B1FA2)
-    "avshuju" -> Color(0xFF00897B)
+    "jpnightlife" -> Color(0xFF7B1FA2)
     else -> NewsBlue
 }
 
@@ -66,11 +80,14 @@ private fun refererOf(url: String): String {
 @Composable
 fun NewsFeedPanel(
     articles: List<NewsArticle>,
+    allArticlesCountByCategory: Map<String, Int>,
     allArticlesCountBySource: Map<String, Int>,
+    selectedCategoryId: String,
     selectedSourceId: String,
     isLoading: Boolean,
     updatedAt: String,
     statusNote: String,
+    onSelectCategory: (String) -> Unit,
     onSelectSource: (String) -> Unit,
     onRefresh: () -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
@@ -78,13 +95,16 @@ fun NewsFeedPanel(
 ) {
     val context = LocalContext.current
     val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
+    val visibleSources = remember(selectedCategoryId) {
+        AvNewsFetcher.sourcesInCategory(selectedCategoryId)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Source filter chips + Refresh button
+        // Row 1: Category tabs (全部 / 業界情報 / 排行推薦 / 百科圖鑑 / 八卦娛樂) + Refresh button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -94,20 +114,20 @@ fun NewsFeedPanel(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val totalAll = allArticlesCountBySource.values.sum()
-                SourceFilterChip(
+                val totalAll = allArticlesCountByCategory.values.sum()
+                CategoryTabPill(
                     label = if (totalAll > 0) "全部 ($totalAll)" else "全部",
-                    selected = selectedSourceId == "all",
+                    selected = selectedCategoryId == "all",
                     accent = NewsBlue,
-                    onClick = { onSelectSource("all") }
+                    onClick = { onSelectCategory("all") }
                 )
-                AvNewsFetcher.SOURCES.forEach { src ->
-                    val cnt = allArticlesCountBySource[src.id] ?: 0
-                    SourceFilterChip(
-                        label = if (cnt > 0) "${src.name} ($cnt)" else src.name,
-                        selected = selectedSourceId == src.id,
-                        accent = sourceAccentColor(src.id),
-                        onClick = { onSelectSource(src.id) }
+                AvNewsFetcher.CATEGORIES.forEach { cat ->
+                    val cnt = allArticlesCountByCategory[cat.id] ?: 0
+                    CategoryTabPill(
+                        label = if (cnt > 0) "${cat.name} ($cnt)" else cat.name,
+                        selected = selectedCategoryId == cat.id,
+                        accent = categoryAccentColor(cat.id),
+                        onClick = { onSelectCategory(cat.id) }
                     )
                 }
             }
@@ -134,6 +154,32 @@ fun NewsFeedPanel(
             }
         }
 
+        // Row 2: Site filter chips scoped to the selected category
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val allSiteLabel = if (selectedCategoryId == "all") "全部站點" else "全部${AvNewsFetcher.categoryNameOf(selectedCategoryId)}"
+            SourceFilterChip(
+                label = allSiteLabel,
+                selected = selectedSourceId == "all",
+                accent = categoryAccentColor(selectedCategoryId),
+                onClick = { onSelectSource("all") }
+            )
+            visibleSources.forEach { src ->
+                val cnt = allArticlesCountBySource[src.id] ?: 0
+                SourceFilterChip(
+                    label = if (cnt > 0) "${src.name} ($cnt)" else src.name,
+                    selected = selectedSourceId == src.id,
+                    accent = sourceAccentColor(src.id),
+                    onClick = { onSelectSource(src.id) }
+                )
+            }
+        }
+
         // Status line
         Row(
             modifier = Modifier
@@ -143,10 +189,10 @@ fun NewsFeedPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val infoText = when {
-                isLoading -> "正在聚合 5 大 AV 資訊站最新內容..."
+                isLoading -> "正在聚合 ${AvNewsFetcher.SOURCES.size} 大資訊站最新內容..."
                 statusNote.isNotBlank() -> statusNote
-                updatedAt.isNotBlank() -> "已聚合 ${articles.size} 條 · 更新：$updatedAt"
-                else -> "共 ${articles.size} 條資訊（點擊文章可讀全文並一鍵搜番號）"
+                updatedAt.isNotBlank() -> "當前顯示 ${articles.size} 條 · 更新：$updatedAt"
+                else -> "當前顯示 ${articles.size} 條資訊（點擊文章可讀全文並一鍵搜番號）"
             }
             Text(
                 text = infoText,
@@ -159,34 +205,54 @@ fun NewsFeedPanel(
         }
 
         if (articles.isEmpty()) {
+            val activeSource = remember(selectedSourceId) { AvNewsFetcher.sourceById(selectedSourceId) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 36.dp),
+                    .padding(horizontal = 20.dp, vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (isLoading) "正在拉取 AVNo1 / PlayNo1 / ClickMe / Idol-Blog / AV数据..." else "暫無資訊內容，點擊刷新拉取 5 大站點",
+                    text = when {
+                        isLoading -> "正在拉取 12 大分類資訊站內容..."
+                        activeSource != null -> "「${activeSource.name}」暫無抓取記錄，可刷新重試或直接打開原站"
+                        else -> "當前分類暫無資訊，點擊刷新拉取最新內容"
+                    },
                     color = NewsTextSecondary,
                     fontSize = 13.sp
                 )
-                Button(
-                    onClick = onRefresh,
-                    enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
-                ) {
-                    Text(if (isLoading) "拉取中..." else "立即刷新資訊")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onRefresh,
+                        enabled = !isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
+                    ) {
+                        Text(if (isLoading) "拉取中..." else "立即刷新")
+                    }
+                    if (activeSource != null) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeSource.homeUrl)))
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("打開原站")
+                        }
+                    }
                 }
 
-                // Direct source portal shortcuts as fallback
+                // Direct source portal shortcuts for visible category
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("或直接訪問來源站點：", color = NewsTextSecondary, fontSize = 11.sp)
+                Text("直達本分類站點：", color = NewsTextSecondary, fontSize = 11.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AvNewsFetcher.SOURCES.forEach { src ->
+                    visibleSources.forEach { src ->
                         OutlinedButton(
                             onClick = {
                                 runCatching {
@@ -208,7 +274,12 @@ fun NewsFeedPanel(
             ) {
                 items(articles, key = { it.url }) { article ->
                     val mentionedActresses = remember(article.id, article.title) {
-                        nameResolver.findMentionedActresses("${article.title} ${article.summary}", limit = 2)
+                        val detected = nameResolver.findMentionedActresses("${article.title} ${article.summary}", limit = 2)
+                        if (article.sourceId == "avleague" && article.title.length in 2..20 && article.title !in detected) {
+                            (listOf(article.title) + detected).take(2)
+                        } else {
+                            detected
+                        }
                     }
                     NewsArticleCard(
                         article = article,
@@ -223,6 +294,30 @@ fun NewsFeedPanel(
 }
 
 @Composable
+private fun CategoryTabPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) accent else NewsSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else NewsTextPrimary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun SourceFilterChip(
     label: String,
     selected: Boolean,
@@ -231,20 +326,20 @@ private fun SourceFilterChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent.copy(alpha = 0.14f) else NewsSurface)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) accent.copy(alpha = 0.14f) else NewsBg)
             .border(
-                width = if (selected) 1.dp else 0.5.dp,
+                width = if (selected) 1.dp else 0.6.dp,
                 color = if (selected) accent else NewsBorder,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
             color = if (selected) accent else NewsTextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )
@@ -259,7 +354,8 @@ private fun NewsArticleCard(
     onSearchKeyword: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val accent = sourceAccentColor(article.sourceId)
+    val catAccent = categoryAccentColor(article.categoryId)
+    val srcAccent = sourceAccentColor(article.sourceId)
 
     Column(
         modifier = Modifier
@@ -282,19 +378,32 @@ private fun NewsArticleCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(accent.copy(alpha = 0.12f))
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            .background(catAccent.copy(alpha = 0.12f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = article.categoryName,
+                            color = catAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(srcAccent.copy(alpha = 0.1f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                     ) {
                         Text(
                             text = article.sourceName,
-                            color = accent,
+                            color = srcAccent,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Medium
                         )
                     }
                     if (article.publishedAt.isNotBlank()) {
@@ -406,7 +515,8 @@ fun NewsArticleReaderDialog(
 ) {
     val context = LocalContext.current
     val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
-    val accent = sourceAccentColor(article.sourceId)
+    val catAccent = categoryAccentColor(article.categoryId)
+    val srcAccent = sourceAccentColor(article.sourceId)
 
     var detail by remember(article.url) {
         mutableStateOf<NewsArticleDetail?>(AvNewsFetcher.getCachedArticleDetail(article.url))
@@ -430,7 +540,12 @@ fun NewsArticleReaderDialog(
             append(article.summary).append(' ')
             detail?.paragraphs?.take(8)?.forEach { append(it).append(' ') }
         }
-        nameResolver.findMentionedActresses(text, limit = 5)
+        val detected = nameResolver.findMentionedActresses(text, limit = 5)
+        if (article.sourceId == "avleague" && article.title.length in 2..20 && article.title !in detected) {
+            (listOf(article.title) + detected).take(5)
+        } else {
+            detected
+        }
     }
     val displayImages = remember(article, detail) {
         val list = detail?.images.orEmpty()
@@ -463,15 +578,23 @@ fun NewsArticleReaderDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(5.dp))
-                                .background(accent.copy(alpha = 0.14f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .background(catAccent.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
-                            Text(article.sourceName, color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(article.categoryName, color = catAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(srcAccent.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(article.sourceName, color = srcAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                         }
                         if (article.publishedAt.isNotBlank()) {
                             Text(article.publishedAt, color = NewsTextSecondary, fontSize = 11.sp)
@@ -543,7 +666,6 @@ fun NewsArticleReaderDialog(
                         }
                     }
 
-                    // Cover image first
                     displayImages.firstOrNull()?.let { firstImg ->
                         AsyncImage(
                             model = ImageRequest.Builder(context)
@@ -562,7 +684,6 @@ fun NewsArticleReaderDialog(
                         )
                     }
 
-                    // Article paragraphs
                     displayParagraphs.forEach { para ->
                         Text(
                             text = para,
@@ -572,7 +693,6 @@ fun NewsArticleReaderDialog(
                         )
                     }
 
-                    // Additional embedded article images
                     if (displayImages.size > 1) {
                         displayImages.drop(1).take(8).forEach { imgUrl ->
                             AsyncImage(
@@ -595,7 +715,6 @@ fun NewsArticleReaderDialog(
                 }
 
                 HorizontalDivider(color = NewsBorder, thickness = 0.5.dp)
-                // Footer actions
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

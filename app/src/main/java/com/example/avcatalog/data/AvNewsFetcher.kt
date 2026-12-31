@@ -16,9 +16,15 @@ import java.net.URL
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 
+data class NewsCategorySpec(
+    val id: String,
+    val name: String
+)
+
 data class NewsSourceSpec(
     val id: String,
     val name: String,
+    val categoryId: String,
     val homeUrl: String,
     val wpApiUrls: List<String> = emptyList(),
     val wpCategorySlug: String = "",
@@ -32,6 +38,8 @@ data class NewsArticle(
     val id: String,
     val sourceId: String,
     val sourceName: String,
+    val categoryId: String,
+    val categoryName: String,
     val title: String,
     val summary: String,
     val url: String,
@@ -58,10 +66,19 @@ object AvNewsFetcher {
 
     const val REMOTE_NEWS_JSON_URL = "https://cancer-c.github.io/CatalogApp/news.json"
 
+    val CATEGORIES: List<NewsCategorySpec> = listOf(
+        NewsCategorySpec("news", "業界情報"),
+        NewsCategorySpec("ranking", "排行推薦"),
+        NewsCategorySpec("pedia", "百科圖鑑"),
+        NewsCategorySpec("gossip", "八卦娛樂")
+    )
+
     val SOURCES: List<NewsSourceSpec> = listOf(
+        // --- 1. 業界情報 (news) ---
         NewsSourceSpec(
             id = "avno1tw",
             name = "AVNo1台灣",
+            categoryId = "news",
             homeUrl = "https://avno1tw.com/",
             wpApiUrls = listOf("https://avno1tw.com/wp-json/wp/v2/posts?per_page=15&_embed"),
             rssUrls = listOf("https://avno1tw.com/feed/"),
@@ -70,8 +87,8 @@ object AvNewsFetcher {
         NewsSourceSpec(
             id = "playno1",
             name = "PlayNo1",
+            categoryId = "news",
             homeUrl = "http://www.playno1.com/portal.php?mod=list&catid=3",
-            wpApiUrls = emptyList(),
             rssUrls = listOf(
                 "http://www.playno1.com/portal.php?mod=rss&catid=3",
                 "https://www.playno1.com/portal.php?mod=rss&catid=3"
@@ -84,10 +101,119 @@ object AvNewsFetcher {
             cookie = "playno1_age=1; isadult=1; over18=1; playno1=1; playno1_enter=1; r18=1"
         ),
         NewsSourceSpec(
+            id = "idolblog",
+            name = "Idol-Blog",
+            categoryId = "news",
+            homeUrl = "https://m.idol-blog.com/category/av-actress",
+            wpCategorySlug = "av-actress",
+            wpApiBase = "https://m.idol-blog.com/wp-json/wp/v2",
+            wpApiUrls = listOf("https://m.idol-blog.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://m.idol-blog.com/category/av-actress/feed/",
+                "https://m.idol-blog.com/feed/"
+            ),
+            htmlUrls = listOf("https://m.idol-blog.com/category/av-actress")
+        ),
+
+        // --- 2. 排行推薦 (ranking) ---
+        NewsSourceSpec(
+            id = "avrankingmtm",
+            name = "AV排行巨乳",
+            categoryId = "ranking",
+            homeUrl = "https://avrankingmtm.com/bigbreasts/",
+            wpCategorySlug = "bigbreasts",
+            wpApiBase = "https://avrankingmtm.com/wp-json/wp/v2",
+            wpApiUrls = listOf("https://avrankingmtm.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://avrankingmtm.com/bigbreasts/feed/",
+                "https://avrankingmtm.com/feed/"
+            ),
+            htmlUrls = listOf("https://avrankingmtm.com/bigbreasts/", "https://avrankingmtm.com/")
+        ),
+        NewsSourceSpec(
+            id = "zetsubou",
+            name = "絕望巨乳榜",
+            categoryId = "ranking",
+            homeUrl = "https://zetsubou.jp/kyonyu/#home",
+            wpCategorySlug = "kyonyu",
+            wpApiBase = "https://zetsubou.jp/wp-json/wp/v2",
+            wpApiUrls = listOf("https://zetsubou.jp/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://zetsubou.jp/kyonyu/feed/",
+                "https://zetsubou.jp/feed/"
+            ),
+            htmlUrls = listOf("https://zetsubou.jp/kyonyu/", "https://zetsubou.jp/")
+        ),
+        NewsSourceSpec(
+            id = "mygreatjav",
+            name = "MyGreatJAV",
+            categoryId = "ranking",
+            homeUrl = "https://mygreatjav.com/archives/",
+            wpApiUrls = listOf("https://mygreatjav.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://mygreatjav.com/feed/",
+                "https://mygreatjav.com/rss.xml"
+            ),
+            htmlUrls = listOf("https://mygreatjav.com/archives/", "https://mygreatjav.com/")
+        ),
+
+        // --- 3. 百科圖鑑 (pedia) ---
+        NewsSourceSpec(
+            id = "sfunhk",
+            name = "SFunHK百科",
+            categoryId = "pedia",
+            homeUrl = "https://www.sfunhk.com/blog/categories/av-pedia",
+            rssUrls = listOf(
+                "https://www.sfunhk.com/blog-feed.xml",
+                "https://www.sfunhk.com/feed/"
+            ),
+            htmlUrls = listOf(
+                "https://www.sfunhk.com/blog/categories/av-pedia",
+                "https://www.sfunhk.com/blog"
+            )
+        ),
+        NewsSourceSpec(
+            id = "avleague",
+            name = "AV-League",
+            categoryId = "pedia",
+            homeUrl = "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_1.html",
+            htmlUrls = listOf(
+                "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_1.html"
+            )
+        ),
+        NewsSourceSpec(
+            id = "avshuju",
+            name = "AV数据",
+            categoryId = "pedia",
+            homeUrl = "https://avshuju.com/",
+            wpApiUrls = listOf("https://avshuju.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf("https://avshuju.com/feed/"),
+            htmlUrls = listOf("https://avshuju.com/")
+        ),
+
+        // --- 4. 八卦娛樂 (gossip) ---
+        NewsSourceSpec(
+            id = "panpan",
+            name = "Pan-Pan八卦",
+            categoryId = "gossip",
+            homeUrl = "https://pan-pan.co/category/gossip/page/2",
+            wpCategorySlug = "gossip",
+            wpApiBase = "https://pan-pan.co/wp-json/wp/v2",
+            wpApiUrls = listOf("https://pan-pan.co/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf(
+                "https://pan-pan.co/category/gossip/feed/",
+                "https://pan-pan.co/feed/"
+            ),
+            htmlUrls = listOf(
+                "https://pan-pan.co/category/gossip/",
+                "https://pan-pan.co/category/gossip/page/2"
+            )
+        ),
+        NewsSourceSpec(
             id = "clickme",
             name = "ClickMe R18",
+            categoryId = "gossip",
             homeUrl = "https://r18.clickme.net/",
-            wpApiUrls = emptyList(),
             rssUrls = listOf(
                 "https://r18.clickme.net/rss",
                 "https://r18.clickme.net/c/r18/rss",
@@ -103,31 +229,28 @@ object AvNewsFetcher {
             cookie = "r18=1; over18=1; age_verified=1; is_r18=1"
         ),
         NewsSourceSpec(
-            id = "idolblog",
-            name = "Idol-Blog",
-            homeUrl = "https://m.idol-blog.com/category/av-actress",
-            wpCategorySlug = "av-actress",
-            wpApiBase = "https://m.idol-blog.com/wp-json/wp/v2",
-            wpApiUrls = listOf("https://m.idol-blog.com/wp-json/wp/v2/posts?per_page=15&_embed"),
-            rssUrls = listOf(
-                "https://m.idol-blog.com/category/av-actress/feed/",
-                "https://m.idol-blog.com/feed/"
-            ),
-            htmlUrls = listOf("https://m.idol-blog.com/category/av-actress")
-        ),
-        NewsSourceSpec(
-            id = "avshuju",
-            name = "AV数据",
-            homeUrl = "https://avshuju.com/",
-            wpApiUrls = listOf("https://avshuju.com/wp-json/wp/v2/posts?per_page=15&_embed"),
-            rssUrls = listOf("https://avshuju.com/feed/"),
-            htmlUrls = listOf("https://avshuju.com/")
+            id = "jpnightlife",
+            name = "日本夜生活",
+            categoryId = "gossip",
+            homeUrl = "https://jp-nightlife.com/",
+            wpApiUrls = listOf("https://jp-nightlife.com/wp-json/wp/v2/posts?per_page=15&_embed"),
+            rssUrls = listOf("https://jp-nightlife.com/feed/"),
+            htmlUrls = listOf("https://jp-nightlife.com/")
         )
     )
 
+    fun categoryNameOf(categoryId: String): String =
+        CATEGORIES.firstOrNull { it.id == categoryId }?.name ?: "業界情報"
+
+    fun sourceById(sourceId: String): NewsSourceSpec? =
+        SOURCES.firstOrNull { it.id == sourceId }
+
+    fun sourcesInCategory(categoryId: String): List<NewsSourceSpec> =
+        if (categoryId == "all") SOURCES else SOURCES.filter { it.categoryId == categoryId }
+
     private const val PREFS_NAME = "av_news_cache_prefs"
-    private const val KEY_ARTICLES_JSON = "cached_articles_v1"
-    private const val KEY_UPDATED_AT = "cached_updated_at_v1"
+    private const val KEY_ARTICLES_JSON = "cached_articles_v2"
+    private const val KEY_UPDATED_AT = "cached_updated_at_v2"
 
     private val codeRegex = Regex("""\b([A-Z]{2,6}-\d{2,5})\b""", RegexOption.IGNORE_CASE)
     private val dateRegex = Regex("""\b((?:19|20)\d{2})[-/.年](0?[1-9]|1[0-2])[-/.月](0?[1-9]|[12]\d|3[01])""")
@@ -162,12 +285,14 @@ object AvNewsFetcher {
     private fun saveCachedArticles(context: Context, articles: List<NewsArticle>, updatedAt: String) {
         if (articles.isEmpty()) return
         val arr = JSONArray()
-        for (a in articles.take(150)) {
+        for (a in articles.take(240)) {
             arr.put(
                 JSONObject().apply {
                     put("id", a.id)
                     put("sourceId", a.sourceId)
                     put("sourceName", a.sourceName)
+                    put("categoryId", a.categoryId)
+                    put("categoryName", a.categoryName)
                     put("title", a.title)
                     put("summary", a.summary)
                     put("url", a.url)
@@ -198,9 +323,10 @@ object AvNewsFetcher {
             val url = obj.optString("url").trim()
             if (title.isEmpty() || !url.startsWith("http")) continue
             val sourceId = obj.optString("sourceId").trim()
-            val sourceName = obj.optString("sourceName").trim().ifBlank {
-                SOURCES.firstOrNull { it.id == sourceId }?.name ?: sourceId
-            }
+            val spec = sourceById(sourceId)
+            val sourceName = obj.optString("sourceName").trim().ifBlank { spec?.name ?: sourceId }
+            val categoryId = obj.optString("categoryId").trim().ifBlank { spec?.categoryId ?: "news" }
+            val categoryName = obj.optString("categoryName").trim().ifBlank { categoryNameOf(categoryId) }
             val summary = obj.optString("summary").trim()
             val codesArr = obj.optJSONArray("codes")
             val codes = if (codesArr != null && codesArr.length() > 0) {
@@ -217,6 +343,8 @@ object AvNewsFetcher {
                 id = obj.optString("id").ifBlank { "${sourceId}_${url.hashCode()}" },
                 sourceId = sourceId,
                 sourceName = sourceName,
+                categoryId = categoryId,
+                categoryName = categoryName,
                 title = title,
                 summary = summary,
                 url = url,
@@ -231,6 +359,7 @@ object AvNewsFetcher {
     fun parseWpPostsJson(rawJson: String, source: NewsSourceSpec): List<NewsArticle> {
         val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<NewsArticle>()
+        val catName = categoryNameOf(source.categoryId)
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val link = obj.optString("link").trim()
@@ -273,6 +402,8 @@ object AvNewsFetcher {
                 id = "${source.id}_${obj.optLong("id", link.hashCode().toLong())}",
                 sourceId = source.id,
                 sourceName = source.name,
+                categoryId = source.categoryId,
+                categoryName = catName,
                 title = title,
                 summary = summary,
                 url = link,
@@ -289,6 +420,7 @@ object AvNewsFetcher {
         val items = doc.select("item, entry")
         val out = mutableListOf<NewsArticle>()
         val seen = LinkedHashSet<String>()
+        val catName = categoryNameOf(source.categoryId)
 
         for (item in items) {
             val title = Jsoup.parse(item.selectFirst("title")?.text().orEmpty()).text().trim()
@@ -314,6 +446,8 @@ object AvNewsFetcher {
                 id = "${source.id}_${link.hashCode()}",
                 sourceId = source.id,
                 sourceName = source.name,
+                categoryId = source.categoryId,
+                categoryName = catName,
                 title = title,
                 summary = summary,
                 url = link,
@@ -330,6 +464,45 @@ object AvNewsFetcher {
         val doc = Jsoup.parse(html, baseUrl)
         val out = mutableListOf<NewsArticle>()
         val seenUrls = LinkedHashSet<String>()
+        val catName = categoryNameOf(source.categoryId)
+
+        // Specialized parser for AV-League actress encyclopedia list
+        if (source.id == "avleague") {
+            val actressAnchors = doc.select("a[href*=/actress/]")
+            for (a in actressAnchors) {
+                val href = a.absUrl("href").trim()
+                if (!href.startsWith("http") || !seenUrls.add(href)) continue
+                val parent = a.parent()
+                val grand = parent?.parent()
+                val container = grand ?: parent ?: a
+                val img = a.selectFirst("img") ?: container.selectFirst("img")
+                val name = listOf(
+                    a.attr("title").trim(),
+                    img?.attr("alt").orEmpty().trim(),
+                    a.text().trim()
+                ).firstOrNull { it.length in 2..40 }.orEmpty().replace(Regex("\\s+"), " ").trim()
+                if (name.length < 2) continue
+
+                val cover = extractFirstValidImage(a).ifBlank { extractFirstValidImage(container) }
+                val rawInfo = container.text().replace(Regex("\\s+"), " ").trim()
+                val summary = rawInfo.replace(name, "").trim().take(160)
+                out += NewsArticle(
+                    id = "${source.id}_${href.hashCode()}",
+                    sourceId = source.id,
+                    sourceName = source.name,
+                    categoryId = source.categoryId,
+                    categoryName = catName,
+                    title = name,
+                    summary = summary,
+                    url = href,
+                    coverUrl = cover,
+                    publishedAt = normalizeDateText(rawInfo),
+                    extractedCodes = extractCodesFromText("$name $summary")
+                )
+                if (out.size >= 24) break
+            }
+            if (out.isNotEmpty()) return out
+        }
 
         val containerSelectors = when (source.id) {
             "playno1" -> listOf(
@@ -341,6 +514,12 @@ object AvNewsFetcher {
                 ".portal_list li",
                 "article"
             )
+            "sfunhk" -> listOf(
+                "[data-hook=post-list-item]",
+                "article",
+                ".blog-post-homepage-card",
+                ".post-item"
+            )
             "clickme" -> listOf(
                 "article",
                 ".article-item",
@@ -349,6 +528,17 @@ object AvNewsFetcher {
                 ".card",
                 "div.item",
                 "li.item"
+            )
+            "zetsubou", "avrankingmtm", "mygreatjav", "panpan", "jpnightlife" -> listOf(
+                "article",
+                ".entry-card",
+                ".post-card",
+                ".post",
+                ".entry",
+                ".list-item",
+                ".archive-item",
+                ".card",
+                "li.post"
             )
             else -> listOf(
                 "article",
@@ -369,7 +559,7 @@ object AvNewsFetcher {
 
         for (box in containers) {
             val anchor = box.selectFirst(
-                "h3 a[href], h2 a[href], dt.xs2 a[href], .entry-title a[href], .post-title a[href], .title a[href], a[href*=article-], a[href*=mod=view], a[href]"
+                "h3 a[href], h2 a[href], dt.xs2 a[href], .entry-title a[href], .post-title a[href], .title a[href], a[href*=/post/], a[href*=article-], a[href*=mod=view], a[href]"
             ) ?: continue
             val href = anchor.absUrl("href").trim()
             if (!isArticleUrl(href, source) || !seenUrls.add(href)) continue
@@ -377,12 +567,12 @@ object AvNewsFetcher {
             val title = listOf(
                 anchor.attr("title").trim(),
                 anchor.text().trim(),
-                box.selectFirst("h2, h3, dt.xs2, .title")?.text().orEmpty().trim()
+                box.selectFirst("h2, h3, dt.xs2, .title, [data-hook=post-title]")?.text().orEmpty().trim()
             ).firstOrNull { it.length >= 4 }.orEmpty().replace(Regex("\\s+"), " ").trim()
             if (title.length < 4) continue
 
             val summary = listOf(
-                box.selectFirst("dd.xs2, .fire_p, .entry-summary, .entry-content, .excerpt, .summary, .desc, p")?.text().orEmpty()
+                box.selectFirst("dd.xs2, .fire_p, .entry-summary, .entry-content, .excerpt, .summary, .desc, [data-hook=post-description], p")?.text().orEmpty()
             ).firstOrNull { it.isNotBlank() && it.trim() != title }.orEmpty()
                 .replace(Regex("\\s+"), " ")
                 .trim()
@@ -401,6 +591,8 @@ object AvNewsFetcher {
                 id = "${source.id}_${href.hashCode()}",
                 sourceId = source.id,
                 sourceName = source.name,
+                categoryId = source.categoryId,
+                categoryName = catName,
                 title = title,
                 summary = summary,
                 url = href,
@@ -428,6 +620,8 @@ object AvNewsFetcher {
                     id = "${source.id}_${href.hashCode()}",
                     sourceId = source.id,
                     sourceName = source.name,
+                    categoryId = source.categoryId,
+                    categoryName = catName,
                     title = title,
                     summary = "",
                     url = href,
@@ -444,8 +638,9 @@ object AvNewsFetcher {
     private fun isArticleUrl(url: String, source: NewsSourceSpec): Boolean {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
         val low = url.lowercase()
-        if (low == source.homeUrl.lowercase() || low == "${source.homeUrl.lowercase()}/") return false
-        if (low.contains("#") || low.contains("javascript:") || low.contains("/tag/") ||
+        val homeClean = source.homeUrl.substringBefore("#").lowercase().trimEnd('/')
+        if (low.substringBefore("#").trimEnd('/') == homeClean) return false
+        if (low.contains("javascript:") || low.contains("/tag/") ||
             low.contains("/page/") || low.contains("/author/") || low.contains("/wp-login") ||
             low.contains("mod=list") || low.contains("member.php") || low.contains("search.php")
         ) {
@@ -460,9 +655,11 @@ object AvNewsFetcher {
         return when (source.id) {
             "playno1" -> low.contains("article-") || low.contains("mod=view") || low.contains("thread-") || low.contains("viewthread")
             "clickme" -> low.contains("/r/") || low.contains("/c/") || low.contains("/article") || Regex("""/\d{4,}""").containsMatchIn(low)
+            "sfunhk" -> low.contains("/post/")
+            "avleague" -> low.contains("/actress/")
             else -> {
                 val path = runCatching { URL(url).path.trim('/') }.getOrDefault("")
-                path.isNotEmpty() && !path.startsWith("category/")
+                path.isNotEmpty() && !path.startsWith("category/") && !path.endsWith("/categories")
             }
         }
     }
@@ -488,7 +685,7 @@ object AvNewsFetcher {
         if (!u.startsWith("http://") && !u.startsWith("https://")) return false
         val low = u.lowercase()
         if (low.endsWith(".svg") || low.endsWith(".ico") || low.contains("gravatar") ||
-            low.contains("avatar") || low.contains("emoji") || low.contains("logo") ||
+            low.contains("emoji") || low.contains("logo") ||
             low.contains("smiley") || low.contains("loading") || low.contains("pixel") ||
             low.contains("blank.gif") || low.contains("spacer")
         ) {
@@ -513,7 +710,7 @@ object AvNewsFetcher {
     private fun fetchSourceLive(source: NewsSourceSpec): Pair<List<NewsArticle>, String?> {
         val errors = mutableListOf<String>()
 
-        // 0. Category-filtered WordPress REST API (e.g. idol-blog av-actress)
+        // 0. Category-filtered WordPress REST API
         if (source.wpCategorySlug.isNotBlank() && source.wpApiBase.isNotBlank()) {
             val catRes = runCatching {
                 val catUrl = "${source.wpApiBase}/categories?slug=${source.wpCategorySlug}"
@@ -534,7 +731,7 @@ object AvNewsFetcher {
             }.onFailure { errors += it.message.orEmpty() }
         }
 
-        // 1. WordPress JSON API (cleanest metadata + featured image)
+        // 1. WordPress JSON API
         for (wpUrl in source.wpApiUrls) {
             val res = runCatching { fetchTextAutoCharset(wpUrl, connectMs = 6_000, readMs = 8_000, cookie = source.cookie) }
             res.onSuccess { body ->
@@ -571,7 +768,7 @@ object AvNewsFetcher {
         val errors = mutableListOf<String>()
         var remoteUpdatedAt = ""
 
-        withTimeoutOrNull(16_000L) {
+        withTimeoutOrNull(20_000L) {
             coroutineScope {
                 val remoteJob = async {
                     runCatching {
@@ -628,8 +825,6 @@ object AvNewsFetcher {
     }
 
     private fun interleaveAndSort(list: List<NewsArticle>): List<NewsArticle> {
-        // Group by source, sort each source by date desc, then round-robin interleave top items
-        // so all 5 news sites appear balanced near the top when viewing "全部"
         val bySource = SOURCES.map { src ->
             list.filter { it.sourceId == src.id }
                 .sortedByDescending { it.publishedAt.ifBlank { "0000-00-00" } }
@@ -654,8 +849,9 @@ object AvNewsFetcher {
     suspend fun fetchArticleDetail(article: NewsArticle): NewsArticleDetail = withContext(Dispatchers.IO) {
         detailCache[article.url]?.let { return@withContext it }
 
+        val cookie = sourceById(article.sourceId)?.cookie.orEmpty()
         val html = runCatching {
-            fetchTextAutoCharset(article.url, connectMs = 7_000, readMs = 10_000)
+            fetchTextAutoCharset(article.url, connectMs = 7_000, readMs = 10_000, cookie = cookie, desktopUa = true)
         }.getOrDefault("")
 
         if (html.isBlank()) {
@@ -695,10 +891,10 @@ object AvNewsFetcher {
 
         val paragraphs = mutableListOf<String>()
         val seenText = HashSet<String>()
-        val pNodes = contentRoot?.select("p, h2, h3, li, div.p").orEmpty()
+        val pNodes = contentRoot?.select("p, h2, h3, li, tr, div.p").orEmpty()
         for (node in pNodes) {
             val txt = node.text().replace(Regex("\\s+"), " ").trim()
-            if (txt.length >= 8 && seenText.add(txt)) {
+            if (txt.length >= 6 && seenText.add(txt)) {
                 paragraphs += txt
                 if (paragraphs.size >= 35) break
             }

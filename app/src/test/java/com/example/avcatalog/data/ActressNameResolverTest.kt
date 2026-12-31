@@ -201,7 +201,8 @@ class ActressNameResolverTest {
 
     @Test
     fun avNewsFetcherParsesAllFiveSourceFormatsAndDetectsActressesAndCodes() {
-        assertEquals(5, AvNewsFetcher.SOURCES.size)
+        assertEquals(12, AvNewsFetcher.SOURCES.size)
+        assertEquals(4, AvNewsFetcher.CATEGORIES.size)
 
         val wpJson = """
             [

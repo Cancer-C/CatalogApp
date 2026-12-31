@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
                                         newsArticles = feed.articles
                                         newsUpdatedAt = feed.updatedAt
                                         val activeSources = feed.sourceCounts.count { it.value > 0 }
-                                        newsStatusNote = "已聚合 $activeSources/5 站 共 ${feed.articles.size} 條 · ${feed.updatedAt}"
+                                        newsStatusNote = "已聚合 $activeSources/${AvNewsFetcher.SOURCES.size} 站 共 ${feed.articles.size} 條 · ${feed.updatedAt}"
                                     } else {
                                         newsStatusNote = "暫未拉取到資訊：${feed.errors.firstOrNull().orEmpty()}"
                                     }
