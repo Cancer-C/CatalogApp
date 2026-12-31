@@ -40,6 +40,12 @@ data class ReverseSearchEngineLink(
     val url: String
 )
 
+data class OnlineWatchSource(
+    val name: String,
+    val badge: String,
+    val url: String
+)
+
 data class RecognizedWebResult(
     val title: String,
     val url: String,
@@ -574,6 +580,38 @@ object FeatureToolsFetcher {
         )
     }
 
+    fun buildOnlineWatchSources(rawCode: String): List<OnlineWatchSource> {
+        val code = rawCode.trim().uppercase()
+        val enc = if (code.isNotEmpty()) encode(code) else ""
+        return listOf(
+            OnlineWatchSource(
+                name = "MissAV",
+                badge = "高清線路",
+                url = if (code.isNotEmpty()) "https://missav.ws/cn/search/$enc" else "https://missav.ws/cn"
+            ),
+            OnlineWatchSource(
+                name = "Jable",
+                badge = "穩定免登",
+                url = if (code.isNotEmpty()) "https://jable.tv/search/$enc/" else "https://jable.tv/"
+            ),
+            OnlineWatchSource(
+                name = "SupJav",
+                badge = "中字多源",
+                url = if (code.isNotEmpty()) "https://supjav.com/zh/?s=$enc" else "https://supjav.com/zh/"
+            ),
+            OnlineWatchSource(
+                name = "123AV",
+                badge = "備用線路",
+                url = if (code.isNotEmpty()) "https://123av.com/zh/search?keyword=$enc" else "https://123av.com/zh"
+            ),
+            OnlineWatchSource(
+                name = "JavGG",
+                badge = "FC2/無碼",
+                url = if (code.isNotEmpty()) "https://javgg.net/?s=$enc" else "https://javgg.net/"
+            )
+        )
+    }
+
     fun extractCodesFromText(text: String): List<String> {
         if (text.isBlank()) return emptyList()
         val out = LinkedHashSet<String>()
@@ -726,8 +764,8 @@ object FeatureToolsFetcher {
             requestMethod = "POST"
             doOutput = true
             doInput = true
-            connectTimeout = 10_000
-            readTimeout = 18_000
+            connectTimeout = 6_000
+            readTimeout = 7_000
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }

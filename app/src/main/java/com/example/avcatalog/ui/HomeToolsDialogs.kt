@@ -50,9 +50,8 @@ import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MagnetItem
 import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.SearchTemplateConfig
-import com.example.avcatalog.data.TorrentDownloadManager
-import com.example.avcatalog.data.TorrentDownloadTask
 import com.example.avcatalog.data.VideoCodeEntity
+import android.webkit.WebSettings
 import kotlinx.coroutines.launch
 
 private val ToolBg = Color(0xFFFFFFFF)
@@ -325,32 +324,32 @@ fun LuckyPickDialog(
     )
 }
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MagnetSearchDialog(
     initialCode: String,
     initialDetailUrl: String,
     quickCodes: List<String>,
-    initialTab: Int = 0,
+    initialTab: Int = 1,
     onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        TorrentDownloadManager.initIfNeeded(context)
-    }
-
-    val downloadTasks by TorrentDownloadManager.tasks.collectAsState()
-    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
-
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var codeInput by remember(initialCode) { mutableStateOf(initialCode.trim().uppercase()) }
-    var directMagnetInput by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<MagnetItem>>(emptyList()) }
     var statusText by remember { mutableStateOf("") }
     var noticeText by remember { mutableStateOf("") }
+
+    // In-App Online Player state (replaces crashing jlibtorrent downloader)
+    var watchSourceIndex by remember { mutableIntStateOf(0) }
+    var watchLoadingProgress by remember { mutableIntStateOf(0) }
+    var watchWebViewRef by remember { mutableStateOf<WebView?>(null) }
+    val watchSources = remember(codeInput) { FeatureToolsFetcher.buildOnlineWatchSources(codeInput) }
+    val currentWatchUrl = watchSources.getOrNull(watchSourceIndex)?.url ?: "https://missav.ws/cn"
 
     fun triggerSearch(target: String, detailUrl: String = "") {
         val clean = target.trim().uppercase()
@@ -367,15 +366,15 @@ fun MagnetSearchDialog(
             val (found, errors) = FeatureToolsFetcher.fetchMagnetLinks(clean, detailUrl)
             items = found
             statusText = if (found.isNotEmpty()) {
-                "共找到 ${found.size} 條「$clean」磁力資源（點擊「內置下載」即可直接下載）"
+                "共找到 ${found.size} 條「$clean」磁力資源（支援一鍵複製或切換「在線觀看」）"
             } else {
-                "暫未抓到「$clean」磁鏈${errors.firstOrNull()?.let { "（$it）" }.orEmpty()}"
+                "暫未抓到「$clean」磁鏈${errors.firstOrNull()?.let { "（$it）" }.orEmpty()}，可直接點上方「在線觀看」"
             }
             isLoading = false
         }
     }
 
-    LaunchedEffect(initialCode) {
+    LaunchedEffect(initialCode, initialTab) {
         if (initialCode.isNotBlank() && initialTab == 0) {
             triggerSearch(initialCode, initialDetailUrl)
         }
@@ -387,30 +386,60 @@ fun MagnetSearchDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f),
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(14.dp),
             color = ToolBg
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Download, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
-                        Text("找磁鏈 · 內置磁力下載器", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ToolTextPrimary)
+                        Icon(
+                            imageVector = if (activeTab == 1) Icons.Default.VideoLibrary else Icons.Default.Download,
+                            contentDescription = null,
+                            tint = ToolBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (activeTab == 1) "內置在線觀看" else "找磁鏈 · 在線觀看",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = ToolTextPrimary
+                        )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (activeTab == 1) {
+                            IconButton(
+                                onClick = {
+                                    if (watchWebViewRef?.canGoBack() == true) {
+                                        watchWebViewRef?.goBack()
+                                    }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "後退", tint = ToolTextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { watchWebViewRef?.reload() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = ToolTextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
+                        }
                     }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        0 to "磁鏈搜尋",
-                        1 to "內置下載 (${downloadTasks.size})"
+                        1 to "在線觀看",
+                        0 to "磁鏈搜尋"
                     ).forEach { (idx, label) ->
                         val selected = activeTab == idx
                         Box(
@@ -481,7 +510,15 @@ fun MagnetSearchDialog(
 
                     if (items.isEmpty() && !isLoading) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text("輸入任意番號即可即時抓取磁鏈，並直接用內置 BT 引擎下載", color = ToolTextSecondary, fontSize = 13.sp)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("輸入任意番號抓取磁鏈，或直接切換「在線觀看」免下載播放", color = ToolTextSecondary, fontSize = 13.sp)
+                                Button(
+                                    colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
+                                    onClick = { activeTab = 1 }
+                                ) {
+                                    Text("立即在線觀看")
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -513,22 +550,9 @@ fun MagnetSearchDialog(
                                         Button(
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                                            onClick = {
-                                                val res = TorrentDownloadManager.startDownload(context, mag.magnetUrl, mag.title)
-                                                res.fold(
-                                                    onSuccess = {
-                                                        noticeText = "已開始內置下載：${mag.title.take(26)}"
-                                                        activeTab = 1
-                                                    },
-                                                    onFailure = { err ->
-                                                        noticeText = "下載啟動失敗：${err.message}"
-                                                    }
-                                                )
-                                            }
+                                            onClick = { activeTab = 1 }
                                         ) {
-                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("內置下載", fontSize = 12.sp)
+                                            Text("在線觀看", fontSize = 12.sp)
                                         }
                                         OutlinedButton(
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -545,179 +569,113 @@ fun MagnetSearchDialog(
                         }
                     }
                 } else {
-                    // Tab 1: Built-in BitTorrent Download Manager
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Tab 1: Built-in In-App Online Video Player (WebView, zero native crashes!)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(
-                            value = directMagnetInput,
-                            onValueChange = { directMagnetInput = it },
-                            placeholder = { Text("貼上 magnet:?xt=... 直接內置下載", fontSize = 12.sp) },
+                            value = codeInput,
+                            onValueChange = { codeInput = it },
+                            placeholder = { Text("輸入番號播放（如 IPZZ-965 / FC2-PPV-5031834）", fontSize = 12.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         Button(
-                            enabled = directMagnetInput.trim().startsWith("magnet:", ignoreCase = true),
                             colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
                             onClick = {
-                                val raw = directMagnetInput.trim()
-                                val res = TorrentDownloadManager.startDownload(context, raw, "自訂磁力任務")
-                                res.fold(
-                                    onSuccess = {
-                                        directMagnetInput = ""
-                                        noticeText = "已加入內置下載佇列"
-                                    },
-                                    onFailure = { noticeText = "啟動失敗：${it.message}" }
-                                )
+                                val nextUrl = FeatureToolsFetcher.buildOnlineWatchSources(codeInput)
+                                    .getOrNull(watchSourceIndex)?.url ?: currentWatchUrl
+                                watchWebViewRef?.loadUrl(nextUrl)
                             }
                         ) {
-                            Text("下載", fontSize = 12.sp)
+                            Text("播放", fontSize = 12.sp)
                         }
                     }
 
-                    val dlDirPath = TorrentDownloadManager.getDownloadDirectory(context).absolutePath
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "保存目錄：$dlDirPath",
-                            fontSize = 10.sp,
-                            color = ToolTextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "更改存儲位置",
-                            fontSize = 11.sp,
-                            color = ToolBlue,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onOpenSettings() }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    if (downloadTasks.isEmpty()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text("暫無下載任務，請在「磁鏈搜尋」點擊「內置下載」或上方貼上磁鏈", color = ToolTextSecondary, fontSize = 12.sp)
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(downloadTasks, key = { it.infoHash }) { task ->
-                                TorrentTaskCard(
-                                    task = task,
-                                    onPause = { TorrentDownloadManager.pauseTask(context, task.infoHash) },
-                                    onResume = { TorrentDownloadManager.resumeTask(context, task.infoHash) },
-                                    onCopyPath = {
-                                        val videoFile = TorrentDownloadManager.findPlayableVideoFile(task)
-                                        val copyTarget = videoFile?.absolutePath ?: task.savePath
-                                        clipboard.setText(AnnotatedString(copyTarget))
-                                        noticeText = "已複製本地檔案路徑：$copyTarget"
-                                    },
-                                    onDelete = {
-                                        TorrentDownloadManager.removeTask(context, task.infoHash, deleteFiles = true)
-                                        noticeText = "已刪除任務及本地檔案"
+                        watchSources.forEachIndexed { idx, src ->
+                            val selected = idx == watchSourceIndex
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) ToolBlue else ToolSurface)
+                                    .clickable {
+                                        watchSourceIndex = idx
+                                        watchWebViewRef?.loadUrl(src.url)
                                     }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "${src.name}·${src.badge}",
+                                    color = if (selected) Color.White else ToolTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
                         }
                     }
+
+                    if (watchLoadingProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { watchLoadingProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = ToolBlue,
+                            trackColor = ToolBlueSoft
+                        )
+                    }
+
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            runCatching {
+                                watchWebViewRef?.stopLoading()
+                                watchWebViewRef?.destroy()
+                            }
+                            watchWebViewRef = null
+                        }
+                    }
+
+                    AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val u = request?.url?.toString().orEmpty()
+                                        return !(u.startsWith("http://") || u.startsWith("https://"))
+                                    }
+                                }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        watchLoadingProgress = newProgress
+                                    }
+                                }
+                                tag = currentWatchUrl
+                                watchWebViewRef = this
+                                loadUrl(currentWatchUrl)
+                            }
+                        },
+                        update = { wv ->
+                            watchWebViewRef = wv
+                            if (wv.tag != currentWatchUrl) {
+                                wv.tag = currentWatchUrl
+                                wv.loadUrl(currentWatchUrl)
+                            }
+                        }
+                    )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TorrentTaskCard(
-    task: TorrentDownloadTask,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onCopyPath: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val pct = (task.progress * 100f).coerceIn(0f, 100f)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(ToolSurface)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(task.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ToolTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-
-        LinearProgressIndicator(
-            progress = { task.progress.coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-            color = if (task.isFinished) ToolGreen else ToolBlue,
-            trackColor = Color(0xFFE0E5EC)
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (task.errorMessage.isNotBlank()) "錯誤：${task.errorMessage}" else task.stateText,
-                fontSize = 11.sp,
-                color = if (task.errorMessage.isNotBlank()) Color(0xFFD32F2F) else if (task.isFinished) ToolGreen else ToolBlue,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = String.format(java.util.Locale.US, "%.1f%%", pct),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = ToolTextPrimary
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val doneTxt = TorrentDownloadManager.formatBytes(task.totalDone)
-            val totalTxt = if (task.totalWanted > 0L) TorrentDownloadManager.formatBytes(task.totalWanted) else "計算中"
-            Text("$doneTxt / $totalTxt", fontSize = 11.sp, color = ToolTextSecondary)
-            if (!task.isFinished && !task.isPaused) {
-                Text("↓ ${TorrentDownloadManager.formatSpeed(task.downloadRate)}", fontSize = 11.sp, color = ToolGreen, fontWeight = FontWeight.Medium)
-                Text("${task.numPeers} 節點", fontSize = 11.sp, color = ToolTextSecondary)
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!task.isFinished) {
-                Button(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                    onClick = { if (task.isPaused) onResume() else onPause() }
-                ) {
-                    Text(if (task.isPaused) "繼續下載" else "暫停", fontSize = 12.sp)
-                }
-            } else {
-                Button(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ToolGreen, contentColor = Color.White),
-                    onClick = onCopyPath
-                ) {
-                    Text("複製檔案路徑", fontSize = 12.sp)
-                }
-            }
-            OutlinedButton(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                onClick = onDelete
-            ) {
-                Text("刪除", fontSize = 12.sp, color = Color(0xFFD32F2F))
             }
         }
     }
@@ -901,6 +859,10 @@ fun ImageRecognitionDialog(
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.allowFileAccess = true
+                                settings.allowContentAccess = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
                                 settings.builtInZoomControls = true
@@ -930,11 +892,6 @@ fun ImageRecognitionDialog(
                                         filePathCallback: ValueCallback<Array<Uri>>?,
                                         fileChooserParams: FileChooserParams?
                                     ): Boolean {
-                                        val existing = pickedUri
-                                        if (existing != null && filePathCallback != null) {
-                                            filePathCallback.onReceiveValue(arrayOf(existing))
-                                            return true
-                                        }
                                         pendingFileCallback?.onReceiveValue(null)
                                         pendingFileCallback = filePathCallback
                                         webFilePicker.launch("image/*")
@@ -1555,12 +1512,7 @@ fun SettingsDialog(
     onExportJson: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val presets = remember { TorrentDownloadManager.getPresetDirectories(context) }
     var editableUrl by remember(statsUrl) { mutableStateOf(statsUrl) }
-    var currentDir by remember { mutableStateOf(TorrentDownloadManager.getDownloadDirectory(context).absolutePath) }
-    var dirInput by remember { mutableStateOf(currentDir) }
-    var dirNotice by remember { mutableStateOf("") }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1569,7 +1521,7 @@ fun SettingsDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 680.dp),
+                .heightIn(max = 520.dp),
             shape = RoundedCornerShape(14.dp),
             color = ToolBg
         ) {
@@ -1595,114 +1547,28 @@ fun SettingsDialog(
 
                 HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Section 1: Online stats.json sync & backup
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("在線庫同步與備份", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-                            OutlinedTextField(
-                                value = editableUrl,
-                                onValueChange = { editableUrl = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("stats.json 同步地址") },
-                                singleLine = true
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { onSyncOnline(editableUrl.trim()) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White)
-                                ) { Text("同步在線庫") }
-                                OutlinedButton(onClick = onImportJson) { Text("匯入") }
-                                OutlinedButton(onClick = onExportJson) { Text("匯出") }
-                            }
-                            if (lastSyncedAt.isNotBlank()) {
-                                Text("上次同步：$lastSyncedAt", fontSize = 12.sp, color = ToolTextSecondary)
-                            }
-                            if (statusMessage.isNotBlank()) {
-                                Text(statusMessage, fontSize = 12.sp, color = ToolBlue)
-                            }
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("在線庫同步與備份", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
+                    OutlinedTextField(
+                        value = editableUrl,
+                        onValueChange = { editableUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("stats.json 同步地址") },
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSyncOnline(editableUrl.trim()) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White)
+                        ) { Text("同步在線庫") }
+                        OutlinedButton(onClick = onImportJson) { Text("匯入") }
+                        OutlinedButton(onClick = onExportJson) { Text("匯出") }
                     }
-
-                    item {
-                        HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+                    if (lastSyncedAt.isNotBlank()) {
+                        Text("上次同步：$lastSyncedAt", fontSize = 12.sp, color = ToolTextSecondary)
                     }
-
-                    // Section 2: Built-in Magnet Download Storage Path
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("磁力下載存儲位置", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-                            Text("目前目錄：$currentDir", fontSize = 11.sp, color = ToolTextSecondary)
-
-                            presets.forEach { opt ->
-                                val selected = currentDir == opt.path
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) ToolBlueSoft else ToolSurface)
-                                        .border(
-                                            width = if (selected) 1.dp else 0.5.dp,
-                                            color = if (selected) ToolBlue else ToolBorder,
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable {
-                                            val res = TorrentDownloadManager.setDownloadDirectory(context, opt.path)
-                                            res.fold(
-                                                onSuccess = { saved ->
-                                                    currentDir = saved
-                                                    dirInput = saved
-                                                    dirNotice = "已切換至：${opt.label}"
-                                                },
-                                                onFailure = { dirNotice = "切換失敗：${it.message}" }
-                                            )
-                                        }
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(opt.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (selected) ToolBlue else ToolTextPrimary)
-                                        if (selected) Text("使用中", fontSize = 11.sp, color = ToolBlue, fontWeight = FontWeight.Bold)
-                                    }
-                                    Text(opt.description, fontSize = 11.sp, color = ToolTextSecondary)
-                                    Text(opt.path, fontSize = 10.sp, color = ToolTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = dirInput,
-                                onValueChange = { dirInput = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("自訂存儲路徑") },
-                                singleLine = true
-                            )
-                            Button(
-                                colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                                onClick = {
-                                    val res = TorrentDownloadManager.setDownloadDirectory(context, dirInput)
-                                    res.fold(
-                                        onSuccess = { saved ->
-                                            currentDir = saved
-                                            dirInput = saved
-                                            dirNotice = "已保存自訂路徑：$saved"
-                                        },
-                                        onFailure = { dirNotice = "路徑無效：${it.message}" }
-                                    )
-                                }
-                            ) {
-                                Text("應用自訂路徑")
-                            }
-                            if (dirNotice.isNotBlank()) {
-                                Text(dirNotice, fontSize = 12.sp, color = ToolGreen)
-                            }
-                        }
+                    if (statusMessage.isNotBlank()) {
+                        Text(statusMessage, fontSize = 12.sp, color = ToolBlue)
                     }
                 }
             }

@@ -273,7 +273,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(Unit) {
-                    com.example.avcatalog.data.TorrentDownloadManager.initIfNeeded(this@MainActivity)
                     refreshNews()
                     refreshCloudHub()
                 }

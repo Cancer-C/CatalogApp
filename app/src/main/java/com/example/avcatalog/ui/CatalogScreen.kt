@@ -693,7 +693,7 @@ fun CatalogScreen(
                     mineNotice = mineNotice,
                     onItemAction = { label ->
                         mineNotice = when (label) {
-                            "離線下載" -> {
+                            "在線觀看" -> {
                                 magnetDialogInitialTab = 1
                                 magnetDialogTarget = "" to ""
                                 ""
@@ -855,6 +855,16 @@ fun CatalogScreen(
                         detailItem = null
                     }) {
                         Text("複製番號", color = JdbBlue)
+                    }
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White),
+                        onClick = {
+                            magnetDialogInitialTab = 1
+                            magnetDialogTarget = item.code to item.pageUrl
+                            detailItem = null
+                        }
+                    ) {
+                        Text("在線觀看")
                     }
                 }
             },
@@ -2278,7 +2288,7 @@ private fun MineTabContent(
 ) {
     val menuItems = listOf(
         "通知" to Icons.Outlined.Notifications,
-        "離線下載" to Icons.Outlined.Download,
+        "在線觀看" to Icons.Outlined.PlayCircle,
         "我的關注" to Icons.Outlined.Visibility,
         "我的收藏" to Icons.Outlined.FavoriteBorder,
         "我的清單" to Icons.Outlined.PlaylistAddCheck,
