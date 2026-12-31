@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -666,93 +667,123 @@ fun MagnetSearchDialog(
                         }
                     }
 
+                    val adHostBlocklist = remember {
+                        listOf(
+                            "stripchat", "chaturbate", "livejasmin", "bongacams", "cam4", "myfreecams",
+                            "exoclick", "realsrv", "magsrv", "tsyndicate", "popads", "popcash",
+                            "propellerads", "juicyads", "trafficjunky", "adsterra", "clickadilla",
+                            "hilltopads", "jads.co", "a-ads.com", "twinrdengine", "onclkds",
+                            "trackwilltrk", "xlivrdr", "mnaspm", "creative.mnaspm", "bngpt", "doppiocdn"
+                        )
+                    }
+
                     val cleanPlayerJs = """
                         (function() {
-                            if (window.__catalogCleanApplied) return;
-                            var styleId = 'catalog-clean-player-style';
-                            function hasVideoPlayer() {
-                                return !!document.querySelector('video, .plyr, .video-player, #player, .aspect-w-16 iframe, iframe[src*="embed"], iframe[src*="player"]');
-                            }
+                            var urlNow = location.href || '';
                             function isCloudflarePage() {
                                 var t = (document.title || '').toLowerCase();
                                 var b = (document.body ? document.body.innerText.slice(0, 600) : '').toLowerCase();
                                 return t.indexOf('just a moment') !== -1 || b.indexOf('cf-turnstile') !== -1 || b.indexOf('请验证您是真人') !== -1;
                             }
-                            function applyClean() {
-                                if (isCloudflarePage() || !hasVideoPlayer()) return;
-                                var style = document.getElementById(styleId);
-                                if (!style) {
-                                    style = document.createElement('style');
-                                    style.id = styleId;
-                                    style.textContent = [
-                                        'html, body { background: #111111 !important; color: #f5f5f5 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
-                                        'header, nav, footer, aside, .header, .site-header, .navbar, .nav, .footer, .site-footer, .sidebar, .app-banner, .banner, .ad, .ads, .advertisement, .cookie-consent, .modal-backdrop, .breadcrumb, .comments, #comments, .related, .related-videos, #list_videos_related_videos, .video-tabs, .tab-content, .tags, .models, .sponsors, .share-buttons, .social, .action-buttons { display: none !important; }',
-                                        '.video-info .info-header .header-right, .video-info .info-header .header-left h6, .video-info .info-header .header-left p, .video-info .info-header .header-left .text-center, .video-info .info-header .header-left .my-2, .video-info .info-header .header-left .my-3, .video-info .info-header .header-left small, .video-info .info-header .header-left .badge, .video-info .info-header .header-left .btn, .video-info > *:not(.info-header) { display: none !important; }',
-                                        '.video-info { background: #111111 !important; border: none !important; padding: 12px 14px !important; margin: 0 !important; }',
-                                        '.video-info .info-header { border: none !important; padding: 0 !important; margin: 0 !important; display: block !important; }',
-                                        '.video-info .info-header .header-left { width: 100% !important; max-width: 100% !important; padding: 0 !important; margin: 0 !important; }',
-                                        '.video-info .info-header .header-left h4, .video-info h1, .video-info h4, main h1, h1.text-base, h1.title { display: block !important; color: #f5f5f5 !important; font-size: 15px !important; line-height: 1.45 !important; font-weight: 600 !important; margin: 0 !important; padding: 0 !important; }',
-                                        '.plyr, .video-player, #player { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: 0 !important; background: #000 !important; }',
-                                        '.site-content, .container, .container-fluid, main, #site-content { padding: 0 !important; margin: 0 !important; max-width: 100% !important; background: #111111 !important; }',
-                                        '.row { margin: 0 !important; }',
-                                        '[class*="col-"] { padding: 0 !important; }'
-                                    ].join('\n');
-                                    (document.head || document.documentElement).appendChild(style);
-                                }
-                                // Mark direct player + title container path and hide unrelated siblings
-                                var player = document.querySelector('.plyr, .video-player, #player, video');
-                                var title = document.querySelector('.video-info .info-header .header-left h4, .video-info h4, main h1, h1');
-                                if (player) {
-                                    var keep = new Set();
-                                    function markAncestors(el) {
-                                        var cur = el;
-                                        while (cur && cur !== document.body && cur !== document.documentElement) {
-                                            keep.add(cur);
-                                            cur = cur.parentElement;
-                                        }
-                                    }
-                                    markAncestors(player);
-                                    if (title) markAncestors(title);
-                                    keep.forEach(function(node) {
-                                        var parent = node.parentElement;
-                                        if (!parent) return;
-                                        for (var i = 0; i < parent.children.length; i++) {
-                                            var sib = parent.children[i];
-                                            if (sib === node || keep.has(sib)) continue;
-                                            var tag = (sib.tagName || '').toLowerCase();
-                                            if (tag === 'script' || tag === 'style' || tag === 'link') continue;
-                                            // Keep title element itself & player controls
-                                            if (title && (sib === title || sib.contains(title))) continue;
-                                            if (player && (sib === player || sib.contains(player))) continue;
-                                            sib.style.setProperty('display', 'none', 'important');
-                                        }
-                                    });
-                                    if (title) {
-                                        title.style.setProperty('display', 'block', 'important');
-                                        title.style.setProperty('color', '#f5f5f5', 'important');
-                                        title.style.setProperty('font-size', '15px', 'important');
-                                        title.style.setProperty('line-height', '1.45', 'important');
-                                        title.style.setProperty('padding', '12px 14px', 'important');
-                                        title.style.setProperty('margin', '0', 'important');
-                                        // Hide sibling chrome right next to the title (views, date, likes, author badges)
-                                        var tp = title.parentElement;
-                                        if (tp) {
-                                            for (var j = 0; j < tp.children.length; j++) {
-                                                var tSib = tp.children[j];
-                                                if (tSib === title || (player && (tSib === player || tSib.contains(player)))) continue;
-                                                var tTag = (tSib.tagName || '').toLowerCase();
-                                                if (tTag === 'script' || tTag === 'style') continue;
-                                                tSib.style.setProperty('display', 'none', 'important');
-                                            }
-                                        }
-                                    }
-                                    window.scrollTo(0, 0);
-                                    window.__catalogCleanApplied = true;
-                                }
+                            if (isCloudflarePage()) return;
+
+                            // 1. Always inject ad & live-cam blocker CSS on ALL pages (search & playback)
+                            var adStyleId = 'catalog-adblock-style';
+                            if (!document.getElementById(adStyleId)) {
+                                var adStyle = document.createElement('style');
+                                adStyle.id = adStyleId;
+                                adStyle.textContent = [
+                                    'iframe[src*="stripchat"], iframe[src*="chaturbate"], iframe[src*="livejasmin"], iframe[src*="bongacams"], iframe[src*="exoclick"], iframe[src*="magsrv"], iframe[src*="realsrv"], iframe[src*="tsyndicate"], iframe[src*="mnaspm"], iframe[src*="doppiocdn"], iframe[src*="cams"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[src*="adsterra"], iframe[src*="popads"] { display: none !important; width: 0 !important; height: 0 !important; pointer-events: none !important; }',
+                                    'a[href*="stripchat"], a[href*="chaturbate"], a[href*="livejasmin"], a[href*="bongacams"], a[href*="cam4"], a[href*="myfreecams"], a[href*="mnaspm"], a[href*="exoclick"], a[href*="tsyndicate"] { display: none !important; }',
+                                    '.exo-native-widget, .live-cam, .live-cams, .cam-widget, .popunder, .ad-container, .ads-container, .ad-box, .ad-banner, .app-banner, .banner-ad, .floating-ad, .sticky-ad, [class*="exo-"], [id*="exo_"], [class*="livecam"], [id*="ts_ad"], [class*="pop-ad"] { display: none !important; }'
+                                ].join('\n');
+                                (document.head || document.documentElement).appendChild(adStyle);
                             }
-                            applyClean();
-                            setTimeout(applyClean, 600);
-                            setTimeout(applyClean, 1500);
+
+                            // Also remove injected LIVE cam overlay elements by link/text match
+                            try {
+                                document.querySelectorAll('a, div[onclick]').forEach(function(el) {
+                                    var h = (el.getAttribute('href') || '').toLowerCase();
+                                    if (h.indexOf('stripchat') !== -1 || h.indexOf('chaturbate') !== -1 || h.indexOf('livejasmin') !== -1 || h.indexOf('bongacams') !== -1 || h.indexOf('mnaspm') !== -1 || h.indexOf('cams.') !== -1) {
+                                        var p = el.closest('.widget, .banner, .ad, .ads, .cam, .live') || el;
+                                        p.style.setProperty('display', 'none', 'important');
+                                    }
+                                });
+                            } catch (e) {}
+
+                            // 2. Find the REAL video player container (largest visible video/player, never a 0x0 hidden tag)
+                            function findRealPlayer() {
+                                var direct = document.querySelector('.plyr, .video-player, #player, .plyr__video-wrapper, .video-js');
+                                if (direct && direct.getBoundingClientRect().height >= 80) return direct;
+                                var videos = document.querySelectorAll('video');
+                                var best = null;
+                                var bestArea = 0;
+                                for (var i = 0; i < videos.length; i++) {
+                                    var v = videos[i];
+                                    var r = v.getBoundingClientRect();
+                                    var area = r.width * r.height;
+                                    if (area > bestArea && r.height >= 80) {
+                                        bestArea = area;
+                                        best = v;
+                                    }
+                                }
+                                if (best) return best.closest('.plyr, .video-player, #player, .aspect-w-16, .aspect-video, .video-js') || best;
+                                var iframes = document.querySelectorAll('iframe');
+                                for (var j = 0; j < iframes.length; j++) {
+                                    var ifr = iframes[j];
+                                    var s = (ifr.getAttribute('src') || '').toLowerCase();
+                                    if (s.indexOf('embed') !== -1 || s.indexOf('player') !== -1 || s.indexOf('stream') !== -1 || s.indexOf('video') !== -1) {
+                                        if (ifr.getBoundingClientRect().height >= 120) return ifr;
+                                    }
+                                }
+                                return direct || null;
+                            }
+
+                            var player = findRealPlayer();
+                            if (!player) return;
+
+                            var cleanStyleId = 'catalog-clean-player-style';
+                            if (!document.getElementById(cleanStyleId)) {
+                                var style = document.createElement('style');
+                                style.id = cleanStyleId;
+                                style.textContent = [
+                                    'html, body { background: #111111 !important; color: #f5f5f5 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
+                                    'header, nav, footer, aside, .header, .site-header, .navbar, .footer, .site-footer, .sidebar, .breadcrumb, .comments, #comments, .related, .related-videos, #list_videos_related_videos, .video-tabs, .tab-content, .tags, .models, .sponsors, .share-buttons, .social, .action-buttons, .cookie-consent { display: none !important; }',
+                                    '.video-info .info-header .header-right, .video-info .info-header .header-left h6, .video-info .info-header .header-left p, .video-info .info-header .header-left small, .video-info .info-header .header-left .badge, .video-info .info-header .header-left .btn, .video-info > *:not(.info-header) { display: none !important; }',
+                                    '.video-info { background: #111111 !important; border: none !important; padding: 12px 14px !important; margin: 0 !important; }',
+                                    '.video-info .info-header { border: none !important; padding: 0 !important; margin: 0 !important; display: block !important; }',
+                                    '.video-info .info-header .header-left { width: 100% !important; max-width: 100% !important; padding: 0 !important; margin: 0 !important; }',
+                                    '.video-info .info-header .header-left h4, .video-info h1, .video-info h4, main h1, h1.text-base, h1.title { display: block !important; color: #f5f5f5 !important; font-size: 15px !important; line-height: 1.45 !important; font-weight: 600 !important; padding: 12px 14px !important; margin: 0 !important; }',
+                                    '.site-content, main, #site-content { padding: 0 !important; margin: 0 !important; max-width: 100% !important; background: #111111 !important; }'
+                                ].join('\n');
+                                (document.head || document.documentElement).appendChild(style);
+                            }
+
+                            // 3. Explicitly guarantee the player AND its ancestors remain visible and full-width
+                            var cur = player;
+                            while (cur && cur !== document.body && cur !== document.documentElement) {
+                                cur.style.setProperty('display', 'block', 'important');
+                                cur.style.setProperty('visibility', 'visible', 'important');
+                                cur.style.setProperty('opacity', '1', 'important');
+                                cur = cur.parentElement;
+                            }
+                            player.style.setProperty('width', '100%', 'important');
+                            player.style.setProperty('min-height', '210px', 'important');
+
+                            // 4. Only hide top-level header/footer/comment/related sections safely (never touch player ancestors)
+                            var title = document.querySelector('.video-info .info-header .header-left h4, .video-info h4, main h1, h1');
+                            var topKids = document.body ? document.body.children : [];
+                            for (var k = 0; k < topKids.length; k++) {
+                                var node = topKids[k];
+                                var tag = (node.tagName || '').toLowerCase();
+                                if (tag === 'script' || tag === 'style' || tag === 'link') continue;
+                                if (node.contains(player) || (title && node.contains(title))) continue;
+                                node.style.setProperty('display', 'none', 'important');
+                            }
+                            if (window.__catalogCleanUrl !== urlNow) {
+                                window.scrollTo(0, 0);
+                                window.__catalogCleanUrl = urlNow;
+                            }
                         })();
                     """.trimIndent()
 
@@ -773,9 +804,22 @@ fun MagnetSearchDialog(
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val u = request?.url?.toString()?.lowercase().orEmpty()
+                                        if (adHostBlocklist.any { it in u }) {
+                                            return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                                        }
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                         val u = request?.url?.toString().orEmpty()
-                                        return !(u.startsWith("http://") || u.startsWith("https://"))
+                                        if (!(u.startsWith("http://") || u.startsWith("https://"))) return true
+                                        val low = u.lowercase()
+                                        return adHostBlocklist.any { it in low }
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -786,7 +830,7 @@ fun MagnetSearchDialog(
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         watchLoadingProgress = newProgress
-                                        if (newProgress >= 90) {
+                                        if (newProgress >= 85) {
                                             view?.evaluateJavascript(cleanPlayerJs, null)
                                         }
                                     }
