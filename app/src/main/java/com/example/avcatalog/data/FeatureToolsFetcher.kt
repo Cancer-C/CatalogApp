@@ -40,11 +40,20 @@ data class ReverseSearchEngineLink(
     val url: String
 )
 
+data class RecognizedWebResult(
+    val title: String,
+    val url: String,
+    val snippet: String = "",
+    val engine: String = "",
+    val detectedCode: String = ""
+)
+
 data class ImageRecognitionResult(
     val mode: String,
     val uploadedImageUrl: String = "",
     val detectedCodes: List<String> = emptyList(),
     val detectedActors: List<RecognizedActorHit> = emptyList(),
+    val webResults: List<RecognizedWebResult> = emptyList(),
     val engineLinks: List<ReverseSearchEngineLink> = emptyList(),
     val statusMessage: String = "",
     val errors: List<String> = emptyList()
@@ -348,6 +357,14 @@ object FeatureToolsFetcher {
         }
 
         // 3. Direct AV Face Recognition via XSList (works great for 識演員 & screenshots with faces)
+        val webResults = mutableListOf<RecognizedWebResult>()
+        val seenWebUrls = HashSet<String>()
+
+        fun addWebResult(res: RecognizedWebResult) {
+            if (res.title.isBlank() || res.url.isBlank()) return
+            if (seenWebUrls.add(res.url)) webResults += res
+        }
+
         runCatching {
             val xsHtml = multipartUpload(
                 url = "https://xslist.org/search/pic",
@@ -357,42 +374,43 @@ object FeatureToolsFetcher {
                 bytes = jpegBytes,
                 extraHeaders = mapOf("Referer" to "https://xslist.org/zh")
             )
-            parseXsListActors(xsHtml).forEach { hit ->
+            val parsedActors = parseXsListActors(xsHtml)
+            parsedActors.forEach { hit ->
                 val clean = JavBusFetcher.cleanActressName(hit.name)
                 if (clean.isNotBlank()) {
                     detectedActors.putIfAbsent(clean, hit.copy(name = clean))
+                    if (hit.profileUrl.startsWith("http")) {
+                        addWebResult(
+                            RecognizedWebResult(
+                                title = "女優匹配：$clean",
+                                url = hit.profileUrl,
+                                snippet = "XSList 人臉識別命中",
+                                engine = "XSList"
+                            )
+                        )
+                    }
                 }
             }
         }.onFailure { err ->
             errors += "XSList人臉: ${err.message}"
         }
 
-        // 4. Upload image to temporary anonymous host to unlock 1-tap Yandex / Google Lens / Bing / SauceNAO
+        // 4. Upload image to temporary anonymous host so SauceNAO / Yandex can inspect it directly
         val uploadedUrl = uploadToTempImageHost(jpegBytes, errors)
 
-        // 5. Try reverse text extraction via SauceNAO HTML if we got a public image URL
+        // 5. Query SauceNAO & Yandex directly in the background and extract real results
         if (uploadedUrl.isNotBlank()) {
-            runCatching {
-                val sauceUrl = "https://saucenao.com/search.php?url=${encode(uploadedUrl)}"
-                val html = httpGetWithHeaders(sauceUrl, mapOf("Referer" to "https://saucenao.com/"))
-                val text = Jsoup.parse(html, sauceUrl).text()
-                extractCodesFromText(text).take(6).forEach { detectedCodes += it }
-                resolver.findMentionedActresses(text, limit = 4).forEach { name ->
-                    detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = "圖源命中"))
-                }
-            }.onFailure { err ->
-                errors += "SauceNAO: ${err.message}"
-            }
+            collectReverseSearchFromUrl(uploadedUrl, resolver, detectedCodes, detectedActors, ::addWebResult, errors)
         }
 
         val engineLinks = buildEngineLinks(uploadedUrl)
         val statusMsg = when {
-            detectedCodes.isNotEmpty() || detectedActors.isNotEmpty() ->
-                "識別命中 ${detectedCodes.size} 個番號、${detectedActors.size} 位演員，點擊下方標籤直接檢索"
+            detectedCodes.isNotEmpty() || detectedActors.isNotEmpty() || webResults.isNotEmpty() ->
+                "已識別：${detectedCodes.size} 個番號 · ${detectedActors.size} 位演員 · ${webResults.size} 條匹配結果"
             uploadedUrl.isNotBlank() ->
-                "圖片已上傳就緒！點擊下方 Yandex / Google Lens / Bing 即可直達以圖搜圖結果"
+                "已完成自動檢索，未直接解析到文字番號；點擊下方「在內置視窗檢視」可切換 Yandex / Google 結果"
             else ->
-                "自動識別未直接命中，可切換網路或直接打開下方以圖搜圖網站"
+                "自動識別未命中，請確認網路連線或更換更清晰的封面/臉部截圖"
         }
 
         ImageRecognitionResult(
@@ -400,6 +418,7 @@ object FeatureToolsFetcher {
             uploadedImageUrl = uploadedUrl,
             detectedCodes = detectedCodes.toList(),
             detectedActors = detectedActors.values.toList(),
+            webResults = webResults.take(20),
             engineLinks = engineLinks,
             statusMessage = statusMsg,
             errors = errors
@@ -414,7 +433,14 @@ object FeatureToolsFetcher {
         val cleanUrl = rawUrl.trim()
         val detectedCodes = LinkedHashSet<String>()
         val detectedActors = linkedMapOf<String, RecognizedActorHit>()
+        val webResults = mutableListOf<RecognizedWebResult>()
+        val seenWebUrls = HashSet<String>()
         val errors = mutableListOf<String>()
+
+        fun addWebResult(res: RecognizedWebResult) {
+            if (res.title.isBlank() || res.url.isBlank()) return
+            if (seenWebUrls.add(res.url)) webResults += res
+        }
 
         extractCodesFromText(cleanUrl).forEach { detectedCodes += it }
         resolver.findMentionedActresses(cleanUrl, limit = 3).forEach { name ->
@@ -422,17 +448,7 @@ object FeatureToolsFetcher {
         }
 
         if (cleanUrl.startsWith("http")) {
-            runCatching {
-                val sauceUrl = "https://saucenao.com/search.php?url=${encode(cleanUrl)}"
-                val html = httpGetWithHeaders(sauceUrl, mapOf("Referer" to "https://saucenao.com/"))
-                val text = Jsoup.parse(html, sauceUrl).text()
-                extractCodesFromText(text).take(6).forEach { detectedCodes += it }
-                resolver.findMentionedActresses(text, limit = 4).forEach { name ->
-                    detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = "圖源命中"))
-                }
-            }.onFailure { err ->
-                errors += "SauceNAO: ${err.message}"
-            }
+            collectReverseSearchFromUrl(cleanUrl, resolver, detectedCodes, detectedActors, ::addWebResult, errors)
         }
 
         ImageRecognitionResult(
@@ -440,14 +456,102 @@ object FeatureToolsFetcher {
             uploadedImageUrl = cleanUrl,
             detectedCodes = detectedCodes.toList(),
             detectedActors = detectedActors.values.toList(),
+            webResults = webResults.take(20),
             engineLinks = buildEngineLinks(cleanUrl),
-            statusMessage = if (detectedCodes.isNotEmpty() || detectedActors.isNotEmpty()) {
-                "識別命中 ${detectedCodes.size} 個番號、${detectedActors.size} 位演員"
+            statusMessage = if (detectedCodes.isNotEmpty() || detectedActors.isNotEmpty() || webResults.isNotEmpty()) {
+                "已識別：${detectedCodes.size} 個番號 · ${detectedActors.size} 位演員 · ${webResults.size} 條匹配結果"
             } else {
-                "已生成多引擎以圖搜圖直連入口，點擊下方引擎立即查片/查演員"
+                "已完成檢索，暫未直接解析到匹配番號"
             },
             errors = errors
         )
+    }
+
+    private fun collectReverseSearchFromUrl(
+        imageUrl: String,
+        resolver: ActressNameResolver,
+        detectedCodes: LinkedHashSet<String>,
+        detectedActors: LinkedHashMap<String, RecognizedActorHit>,
+        addWebResult: (RecognizedWebResult) -> Unit,
+        errors: MutableList<String>
+    ) {
+        val enc = encode(imageUrl)
+
+        // Source A: SauceNAO
+        runCatching {
+            val sauceUrl = "https://saucenao.com/search.php?url=$enc"
+            val html = httpGetWithHeaders(sauceUrl, mapOf("Referer" to "https://saucenao.com/"))
+            val doc = Jsoup.parse(html, sauceUrl)
+            for (row in doc.select(".resulttablecontent, .result")) {
+                val title = row.selectFirst(".resulttitle")?.text().orEmpty().trim()
+                val body = row.selectFirst(".resultcontentcolumn")?.text().orEmpty().trim()
+                val sim = row.selectFirst(".resultsimilarityinfo")?.text().orEmpty().trim()
+                val link = row.selectFirst("a[href^=http]")?.absUrl("href").orEmpty().trim()
+                val combined = "$title $body".trim()
+                if (combined.length < 4) continue
+                val codes = extractCodesFromText(combined)
+                codes.forEach { detectedCodes += it }
+                resolver.findMentionedActresses(combined, limit = 3).forEach { name ->
+                    detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = sim.ifBlank { "SauceNAO" }))
+                }
+                if (link.startsWith("http")) {
+                    addWebResult(
+                        RecognizedWebResult(
+                            title = title.ifBlank { body.take(60) },
+                            url = link,
+                            snippet = listOf(sim, body.take(90)).filter { it.isNotBlank() }.joinToString(" · "),
+                            engine = "SauceNAO",
+                            detectedCode = codes.firstOrNull().orEmpty()
+                        )
+                    )
+                }
+            }
+            val fullText = doc.text()
+            extractCodesFromText(fullText).take(6).forEach { detectedCodes += it }
+            resolver.findMentionedActresses(fullText, limit = 4).forEach { name ->
+                detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = "SauceNAO"))
+            }
+        }.onFailure { err ->
+            errors += "SauceNAO: ${err.message}"
+        }
+
+        // Source B: Yandex Images
+        runCatching {
+            val yandexUrl = "https://yandex.com/images/search?rpt=imageview&url=$enc"
+            val html = httpGetWithHeaders(yandexUrl, mapOf("Referer" to "https://yandex.com/images/"))
+            val doc = Jsoup.parse(html, yandexUrl)
+            for (el in doc.select("a.Link[href^=http], .CbirSites-Item")) {
+                val a = if (el.tagName().equals("a", true)) el else el.selectFirst("a[href^=http]")
+                val href = a?.absUrl("href").orEmpty().trim()
+                if (href.isEmpty() || href.contains("yandex.", true)) continue
+                val title = el.selectFirst(".CbirSites-ItemTitle")?.text().orEmpty()
+                    .ifBlank { a?.text().orEmpty() }
+                    .replace(Regex("\\s+"), " ").trim()
+                val desc = el.selectFirst(".CbirSites-ItemDescription")?.text().orEmpty().trim()
+                if (title.length < 4) continue
+                val codes = extractCodesFromText("$title $desc")
+                codes.forEach { detectedCodes += it }
+                resolver.findMentionedActresses("$title $desc", limit = 2).forEach { name ->
+                    detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = "Yandex"))
+                }
+                addWebResult(
+                    RecognizedWebResult(
+                        title = title.take(90),
+                        url = href,
+                        snippet = desc.take(100),
+                        engine = "Yandex",
+                        detectedCode = codes.firstOrNull().orEmpty()
+                    )
+                )
+            }
+            val fullText = doc.text()
+            extractCodesFromText(fullText).take(8).forEach { detectedCodes += it }
+            resolver.findMentionedActresses(fullText, limit = 4).forEach { name ->
+                detectedActors.putIfAbsent(name, RecognizedActorHit(name = name, confidence = "Yandex"))
+            }
+        }.onFailure { err ->
+            errors += "Yandex: ${err.message}"
+        }
     }
 
     fun buildEngineLinks(imageUrl: String): List<ReverseSearchEngineLink> {

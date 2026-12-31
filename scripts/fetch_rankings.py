@@ -368,50 +368,88 @@ def main() -> None:
 
     cookie = os.environ.get("RANKING_COOKIE", "").strip()
 
-    # 1. Crawl Rankings Boards (real live JavBus pages via proxy)
+    # 1. Crawl Rankings Boards with DISTINCT real sources per board
+    def filter_fc2(items: list[dict]) -> list[dict]:
+        out = [it for it in items if "FC2" in it.get("code", "").upper() or "FC2" in it.get("title", "").upper() or "PPV" in it.get("title", "").upper()]
+        for idx, it in enumerate(out, start=1):
+            it["rank"] = idx
+        return out
+
+    def filter_western(items: list[dict]) -> list[dict]:
+        jp_prefixes = {
+            "SSIS", "SONE", "MIDV", "MIDA", "MIDE", "IPZZ", "IPX", "STARS", "START", "ABF", "ABW",
+            "JUR", "JUQ", "FSDSS", "EBWH", "EBOD", "CAWD", "CAWB", "PRED", "PPPE", "JUFE", "DASS",
+            "HMN", "MEYD", "WAAA", "ADN", "RBK", "SSNI", "SNIS", "SDDE", "HEYZO", "FC2", "MIAA",
+            "MIAB", "MIRD", "MIMK", "ROE", "VENX", "CJOD", "BF", "SDJS", "NPJS", "GVH",
+        }
+        western_hints = (
+            "melody", "marks", "eva", "elfie", "lana", "rhoades", "riley", "reid", "angela", "white",
+            "abella", "danger", "sasha", "grey", "brandi", "love", "lisa", "ann", "mia", "khalifa",
+            "sweetie", "fox", "emily", "willis", "歐美", "欧美", "金髪", "金发", "白人", "外国", "外國", "洋",
+        )
+        out = []
+        for it in items:
+            code = it.get("code", "").upper()
+            prefix = code.split("-", 1)[0]
+            title_low = it.get("title", "").lower()
+            has_hint = any(h in title_low for h in western_hints)
+            if has_hint or prefix not in jp_prefixes:
+                out.append(it)
+        for idx, it in enumerate(out, start=1):
+            it["rank"] = idx
+        return out
+
     board_sources: list[tuple[str, list[str], str]] = [
         ("有碼|日榜", [f"{PROXY_ORIGIN}/", f"{PROXY_ORIGIN}/page/1"], "有碼"),
         ("有碼|周榜", [f"{PROXY_ORIGIN}/page/2", f"{PROXY_ORIGIN}/page/3"], "有碼"),
         ("有碼|月榜", [f"{PROXY_ORIGIN}/page/4", f"{PROXY_ORIGIN}/page/5"], "有碼"),
-        ("TOP250|日榜", [f"{PROXY_ORIGIN}/genre/sub", f"{PROXY_ORIGIN}/search/%E5%AD%97%E5%B9%95", f"{PROXY_ORIGIN}/"], "有碼,字幕"),
-        ("看熱播|日榜", [f"{PROXY_ORIGIN}/", f"{PROXY_ORIGIN}/page/2"], "有碼"),
+        ("TOP250|日榜", [f"{PROXY_ORIGIN}/search/BEST", f"{PROXY_ORIGIN}/search/1080p", f"{PROXY_ORIGIN}/genre/sub"], "TOP250,字幕"),
+        ("TOP250|周榜", [f"{PROXY_ORIGIN}/search/%E5%90%88%E9%9B%86", f"{PROXY_ORIGIN}/search/4K"], "TOP250,精選"),
+        ("TOP250|月榜", [f"{PROXY_ORIGIN}/search/8%E6%99%82%E9%96%93", f"{PROXY_ORIGIN}/search/BEST"], "TOP250,合集"),
+        ("看熱播|日榜", [f"{PROXY_ORIGIN}/search/%E5%AD%97%E5%B9%95", f"{PROXY_ORIGIN}/genre/sub/2"], "熱播,字幕"),
+        ("看熱播|周榜", [f"{PROXY_ORIGIN}/search/%E6%96%B0%E4%BA%BA", f"{PROXY_ORIGIN}/search/%E5%B7%A8%E4%B9%B3"], "熱播,人氣"),
+        ("看熱播|月榜", [f"{PROXY_ORIGIN}/search/%E4%BA%BA%E5%A6%BB", f"{PROXY_ORIGIN}/search/%E7%B4%A0%E4%BA%BA"], "熱播,熱門"),
         ("無碼|日榜", [f"{PROXY_ORIGIN}/uncensored", f"{PROXY_ORIGIN}/uncensored/page/1"], "無碼"),
         ("無碼|周榜", [f"{PROXY_ORIGIN}/uncensored/page/2"], "無碼"),
+        ("無碼|月榜", [f"{PROXY_ORIGIN}/uncensored/page/3", f"{PROXY_ORIGIN}/uncensored/page/4"], "無碼"),
         ("歐美|日榜", [
-            f"{PROXY_ORIGIN}/search/Melody",
-            f"{PROXY_ORIGIN}/search/Eva",
-            f"{PROXY_ORIGIN}/search/%E6%AC%A7%E7%BE%8E",
-            f"{PROXY_ORIGIN}/search/%E6%AD%90%E7%BE%8E",
+            f"{PROXY_ORIGIN}/search/Melody+Marks",
+            f"{PROXY_ORIGIN}/search/Eva+Elfie",
+            f"{PROXY_ORIGIN}/search/Angela+White",
+            f"{PROXY_ORIGIN}/search/Riley+Reid",
+            f"{PROXY_ORIGIN}/search/Lana+Rhoades",
+            f"{PROXY_ORIGIN}/search/Brandi+Love",
+            f"{PROXY_ORIGIN}/search/Abella+Danger",
         ], "歐美"),
         ("FC2|日榜", [
+            f"{PROXY_ORIGIN}/search/FC2-PPV",
             f"{PROXY_ORIGIN}/search/FC2",
-            f"{PROXY_ORIGIN}/search/PPV",
-            f"{PROXY_ORIGIN}/uncensored/page/3",
-            f"{PROXY_ORIGIN}/uncensored/page/4",
         ], "FC2,無碼"),
     ]
 
     boards: dict[str, list[dict]] = {}
     for key, urls, cat in board_sources:
-        items = safe_crawl_movies(urls, category=cat, cookie=cookie, limit=30)
+        items = safe_crawl_movies(urls, category=cat, cookie=cookie, limit=36)
+        if key.startswith("FC2"):
+            items = filter_fc2(items)[:30]
+        elif key.startswith("歐美"):
+            items = filter_western(items)[:30]
+        else:
+            items = items[:30]
         boards[key] = items if items else prev_boards.get(key, [])
         print(f"[INFO] board {key}: {len(boards[key])} items")
-
-    # Fill secondary periods cleanly if needed so no period tab is empty
-    if boards.get("有碼|日榜"):
-        boards.setdefault("TOP250|周榜", boards.get("有碼|周榜") or boards["有碼|日榜"])
-        boards.setdefault("TOP250|月榜", boards.get("有碼|月榜") or boards["有碼|日榜"])
-        boards.setdefault("看熱播|周榜", boards.get("有碼|周榜") or boards["有碼|日榜"])
-        boards.setdefault("看熱播|月榜", boards.get("有碼|月榜") or boards["有碼|日榜"])
-    if boards.get("無碼|日榜"):
-        boards.setdefault("無碼|月榜", boards.get("無碼|周榜") or boards["無碼|日榜"])
 
     # 2. Crawl Categories (all 5 domains + popular genres)
     category_sources: list[tuple[str, list[str], str]] = [
         ("有碼", [f"{PROXY_ORIGIN}/", f"{PROXY_ORIGIN}/page/2"], "有碼"),
         ("無碼", [f"{PROXY_ORIGIN}/uncensored", f"{PROXY_ORIGIN}/uncensored/page/2"], "無碼"),
-        ("歐美", [f"{PROXY_ORIGIN}/search/Melody", f"{PROXY_ORIGIN}/search/%E6%AD%90%E7%BE%8E"], "歐美"),
-        ("FC2", [f"{PROXY_ORIGIN}/search/FC2", f"{PROXY_ORIGIN}/search/PPV", f"{PROXY_ORIGIN}/uncensored/page/3"], "FC2,無碼"),
+        ("歐美", [
+            f"{PROXY_ORIGIN}/search/Melody+Marks",
+            f"{PROXY_ORIGIN}/search/Eva+Elfie",
+            f"{PROXY_ORIGIN}/search/Angela+White",
+            f"{PROXY_ORIGIN}/search/Riley+Reid",
+        ], "歐美"),
+        ("FC2", [f"{PROXY_ORIGIN}/search/FC2-PPV", f"{PROXY_ORIGIN}/search/FC2"], "FC2,無碼"),
         ("動漫", [f"{PROXY_ORIGIN}/search/COS", f"{PROXY_ORIGIN}/search/VR", f"{PROXY_ORIGIN}/search/%E5%8B%95%E6%BC%AB"], "動漫"),
         ("字幕", [f"{PROXY_ORIGIN}/genre/sub", f"{PROXY_ORIGIN}/search/%E5%AD%97%E5%B9%95"], "有碼,字幕"),
         ("巨乳", [f"{PROXY_ORIGIN}/search/%E5%B7%A8%E4%B9%B3"], "有碼,巨乳"),
@@ -421,7 +459,6 @@ def main() -> None:
 
     categories: dict[str, list[dict]] = {}
     for cat_key, urls, tag in category_sources:
-        # Reuse already-fetched board lists where identical to avoid redundant requests
         if cat_key == "有碼" and boards.get("有碼|日榜"):
             items = boards["有碼|日榜"]
         elif cat_key == "無碼" and boards.get("無碼|日榜"):
@@ -430,23 +467,40 @@ def main() -> None:
             items = boards["歐美|日榜"]
         elif cat_key == "FC2" and boards.get("FC2|日榜"):
             items = boards["FC2|日榜"]
-        elif cat_key == "字幕" and boards.get("TOP250|日榜"):
-            items = boards["TOP250|日榜"]
+        elif cat_key == "字幕" and boards.get("看熱播|日榜"):
+            items = boards["看熱播|日榜"]
         else:
-            items = safe_crawl_movies(urls, category=tag, cookie=cookie, limit=24)
-        categories[cat_key] = items if items else prev_cats.get(cat_key, [])
+            items = safe_crawl_movies(urls, category=tag, cookie=cookie, limit=28)
+            if cat_key == "FC2":
+                items = filter_fc2(items)
+            elif cat_key == "歐美":
+                items = filter_western(items)
+        categories[cat_key] = items[:28] if items else prev_cats.get(cat_key, [])
         print(f"[INFO] category {cat_key}: {len(categories[cat_key])} items")
 
-    # 3. Crawl Actresses (推薦 / 有碼(女) / 無碼 / 歐美(女) / 有碼(男))
+    # 3. Crawl Actresses MUCH more thoroughly (portrait-only avatars, clean names)
+    def is_valid_portrait(url: str) -> bool:
+        u = (url or "").lower()
+        if not u.startswith(("http://", "https://")):
+            return False
+        bad_markers = ("/pics/thumb/", "/imgs/thumbs/", "/pics/cover/", "nowprinting", "noimage", ".svg")
+        return not any(m in u for m in bad_markers)
+
     actor_map: dict[str, dict] = {}
 
     def merge_actors(actor_list: list[dict]) -> None:
         for a in actor_list:
-            name = (a.get("name") or "").strip()
+            name = clean_actress_name(str(a.get("name") or ""))
             if not name:
                 continue
+            avatar = str(a.get("avatarUrl") or "").strip()
+            if avatar and not is_valid_portrait(avatar):
+                avatar = ""
             if name not in actor_map:
-                actor_map[name] = dict(a)
+                copy_a = dict(a)
+                copy_a["name"] = name
+                copy_a["avatarUrl"] = avatar
+                actor_map[name] = copy_a
             else:
                 old_tags = [t.strip() for t in str(actor_map[name].get("tags", "")).split(",") if t.strip()]
                 for nt in str(a.get("tags", "")).split(","):
@@ -454,34 +508,22 @@ def main() -> None:
                     if nt and nt not in old_tags:
                         old_tags.append(nt)
                 actor_map[name]["tags"] = ",".join(old_tags)
-                if not actor_map[name].get("avatarUrl") and a.get("avatarUrl"):
-                    actor_map[name]["avatarUrl"] = a["avatarUrl"]
+                if not actor_map[name].get("avatarUrl") and avatar:
+                    actor_map[name]["avatarUrl"] = avatar
                 if not actor_map[name].get("sourceSite") and a.get("sourceSite"):
                     actor_map[name]["sourceSite"] = a["sourceSite"]
 
-    # Censored & Recommended actresses from JavBus /actresses + AV-League top list
-    censored_actors = safe_crawl_stars(
-        [
-            f"{PROXY_ORIGIN}/actresses",
-            f"{PROXY_ORIGIN}/actresses/2",
-            "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_1.html",
-        ],
-        tags="推薦,有碼(女)",
-        cookie=cookie,
-        limit=60,
-    )
+    # Censored & Recommended actresses: pages 1..6 + AV-League
+    censored_urls = [f"{PROXY_ORIGIN}/actresses"] + [f"{PROXY_ORIGIN}/actresses/{p}" for p in range(2, 7)] + [
+        "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_1.html",
+        "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_2.html",
+    ]
+    censored_actors = safe_crawl_stars(censored_urls, tags="推薦,有碼(女)", cookie=cookie, limit=180)
     merge_actors(censored_actors)
 
-    # Uncensored actresses from JavBus /uncensored/actresses
-    uncensored_actors = safe_crawl_stars(
-        [
-            f"{PROXY_ORIGIN}/uncensored/actresses",
-            f"{PROXY_ORIGIN}/uncensored/actresses/2",
-        ],
-        tags="無碼",
-        cookie=cookie,
-        limit=45,
-    )
+    # Uncensored actresses: pages 1..4
+    uncensored_urls = [f"{PROXY_ORIGIN}/uncensored/actresses"] + [f"{PROXY_ORIGIN}/uncensored/actresses/{p}" for p in range(2, 5)]
+    uncensored_actors = safe_crawl_stars(uncensored_urls, tags="無碼", cookie=cookie, limit=120)
     merge_actors(uncensored_actors)
 
     # Western actresses (use /searchstar/ without /en/ to avoid proxy 403)
@@ -526,7 +568,7 @@ def main() -> None:
         actresses = list(actor_map.values())
     for idx, a in enumerate(actresses, start=1):
         a["id"] = idx
-    print(f"[INFO] actresses total: {len(actresses)}")
+    print(f"[INFO] actresses total: {len(actresses)} (with portrait: {sum(1 for a in actresses if a.get('avatarUrl'))})")
 
     # 4. Harvest real studios, series, and directors from live movie detail pages
     prev_studios = existing.get("studios", []) if isinstance(existing.get("studios"), list) else []

@@ -1,7 +1,5 @@
 package com.example.avcatalog.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -194,6 +192,7 @@ fun CatalogScreen(
 
     var showAnnouncementDialog by remember { mutableStateOf(false) }
     var showLuckyDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -674,13 +673,7 @@ fun CatalogScreen(
                     codesCount = codes.size,
                     favoritesCount = favorites.size,
                     historyCount = watchHistory.size,
-                    statsUrl = statsUrl,
-                    lastSyncedAt = lastSyncedAt,
-                    statusMessage = statusMessage,
                     mineNotice = mineNotice,
-                    onSyncOnline = onSyncOnline,
-                    onImportJson = onImportJson,
-                    onExportJson = onExportJson,
                     onItemAction = { label ->
                         mineNotice = when (label) {
                             "離線下載" -> {
@@ -694,7 +687,7 @@ fun CatalogScreen(
                                 ""
                             }
                             "設置" -> {
-                                onOpenFetch()
+                                showSettingsDialog = true
                                 ""
                             }
                             "近期瀏覽" -> {
@@ -846,17 +839,6 @@ fun CatalogScreen(
                     }) {
                         Text("複製番號", color = JdbBlue)
                     }
-                    if (item.pageUrl.startsWith("http")) {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White),
-                            onClick = {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.pageUrl)))
-                                detailItem = null
-                            }
-                        ) {
-                            Text("打開")
-                        }
-                    }
                 }
             },
             dismissButton = {
@@ -915,7 +897,20 @@ fun CatalogScreen(
             initialDetailUrl = initUrl,
             quickCodes = allDiscoveryPool.map { it.code }.distinct().take(12),
             initialTab = magnetDialogInitialTab,
+            onOpenSettings = { showSettingsDialog = true },
             onDismiss = { magnetDialogTarget = null }
+        )
+    }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            statsUrl = statsUrl,
+            lastSyncedAt = lastSyncedAt,
+            statusMessage = statusMessage,
+            onSyncOnline = onSyncOnline,
+            onImportJson = onImportJson,
+            onExportJson = onExportJson,
+            onDismiss = { showSettingsDialog = false }
         )
     }
 
@@ -2268,16 +2263,9 @@ private fun MineTabContent(
     codesCount: Int,
     favoritesCount: Int,
     historyCount: Int,
-    statsUrl: String,
-    lastSyncedAt: String,
-    statusMessage: String,
     mineNotice: String,
-    onSyncOnline: (String) -> Unit,
-    onImportJson: () -> Unit,
-    onExportJson: () -> Unit,
     onItemAction: (String) -> Unit
 ) {
-    var editableUrl by rememberSaveable(statsUrl) { mutableStateOf(statsUrl) }
     val menuItems = listOf(
         "通知" to Icons.Outlined.Notifications,
         "離線下載" to Icons.Outlined.Download,
@@ -2319,26 +2307,14 @@ private fun MineTabContent(
             HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
         }
 
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = editableUrl,
-                    onValueChange = { editableUrl = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("stats.json 同步地址") },
-                    singleLine = true
+        if (mineNotice.isNotBlank()) {
+            item {
+                Text(
+                    text = mineNotice,
+                    fontSize = 12.sp,
+                    color = JdbBlue,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onSyncOnline(editableUrl.trim()) },
-                        colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White)
-                    ) { Text("同步在線庫") }
-                    OutlinedButton(onClick = onImportJson) { Text("匯入") }
-                    OutlinedButton(onClick = onExportJson) { Text("匯出") }
-                }
-                if (lastSyncedAt.isNotBlank()) Text("上次同步：$lastSyncedAt", fontSize = 12.sp, color = JdbTextSecondary)
-                if (statusMessage.isNotBlank()) Text(statusMessage, fontSize = 12.sp, color = JdbTextSecondary)
-                if (mineNotice.isNotBlank()) Text(mineNotice, fontSize = 12.sp, color = JdbBlue)
             }
         }
     }

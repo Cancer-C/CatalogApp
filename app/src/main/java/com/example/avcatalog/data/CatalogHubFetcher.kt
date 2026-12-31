@@ -185,6 +185,26 @@ object CatalogHubFetcher {
         loadCachedHub(context)
     }
 
+    private val jpOnlyPrefixes = setOf(
+        "SSIS", "SONE", "MIDV", "MIDA", "MIDE", "IPZZ", "IPX", "STARS", "START", "ABF", "ABW",
+        "JUR", "JUQ", "FSDSS", "EBWH", "EBOD", "CAWD", "CAWB", "PRED", "PPPE", "JUFE", "DASS",
+        "HMN", "MEYD", "WAAA", "ADN", "RBK", "SSNI", "SNIS", "SDDE", "HEYZO", "FC2", "MIAA",
+        "MIAB", "MIRD", "MIMK", "ROE", "VENX", "CJOD", "BF", "SDJS", "NPJS", "GVH"
+    )
+
+    private val westernHintTokens = listOf(
+        "melody", "marks", "eva", "elfie", "lana", "rhoades", "riley", "reid", "angela", "white",
+        "abella", "danger", "sasha", "grey", "brandi", "love", "lisa", "ann", "mia", "khalifa",
+        "sweetie", "fox", "emily", "willis", "歐美", "欧美", "金髪", "金发", "白人", "外国", "外國"
+    )
+
+    fun isValidPortraitUrl(raw: String): Boolean {
+        val u = raw.trim().lowercase()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return false
+        return listOf("/pics/thumb/", "/imgs/thumbs/", "/pics/cover/", "nowprinting", "noimage", ".svg")
+            .none { it in u }
+    }
+
     suspend fun fetchRankBoardLive(domain: String, period: String): List<VideoCodeEntity> =
         withContext(Dispatchers.IO) {
             val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
@@ -195,33 +215,38 @@ object CatalogHubFetcher {
                     else -> listOf("$origin/", "$origin/page/1")
                 }
                 "TOP250" -> when (period) {
-                    "周榜" -> listOf("$origin/page/2", "$origin/genre/sub")
-                    "月榜" -> listOf("$origin/page/3", "$origin/page/4")
-                    else -> listOf("$origin/genre/sub", "$origin/search/${encode("字幕")}", "$origin/")
+                    "周榜" -> listOf("$origin/search/${encode("合集")}", "$origin/search/4K")
+                    "月榜" -> listOf("$origin/search/${encode("8時間")}", "$origin/search/BEST")
+                    else -> listOf("$origin/search/BEST", "$origin/search/1080p", "$origin/genre/sub")
                 }
                 "看熱播" -> when (period) {
-                    "周榜" -> listOf("$origin/page/2", "$origin/page/3")
-                    "月榜" -> listOf("$origin/page/4", "$origin/page/5")
-                    else -> listOf("$origin/", "$origin/page/2")
+                    "周榜" -> listOf("$origin/search/${encode("新人")}", "$origin/search/${encode("巨乳")}")
+                    "月榜" -> listOf("$origin/search/${encode("人妻")}", "$origin/search/${encode("素人")}")
+                    else -> listOf("$origin/search/${encode("字幕")}", "$origin/genre/sub/2")
                 }
                 "無碼" -> when (period) {
                     "周榜" -> listOf("$origin/uncensored/page/2")
-                    "月榜" -> listOf("$origin/uncensored/page/3", "$origin/uncensored/page/2")
+                    "月榜" -> listOf("$origin/uncensored/page/3", "$origin/uncensored/page/4")
                     else -> listOf("$origin/uncensored", "$origin/uncensored/page/1")
                 }
                 "歐美" -> listOf(
-                    "$origin/search/Melody",
-                    "$origin/search/Eva",
-                    "$origin/search/${encode("歐美")}"
+                    "$origin/search/Melody+Marks",
+                    "$origin/search/Eva+Elfie",
+                    "$origin/search/Angela+White",
+                    "$origin/search/Riley+Reid"
                 )
                 "FC2" -> listOf(
-                    "$origin/search/FC2",
-                    "$origin/search/PPV",
-                    "$origin/uncensored/page/3"
+                    "$origin/search/FC2-PPV",
+                    "$origin/search/FC2"
                 )
                 else -> listOf("$origin/")
             }
-            crawlMovieUrls(urls = urls, categoryTag = domain, limit = 30)
+            val raw = crawlMovieUrls(urls = urls, categoryTag = domain, limit = 36)
+            when (domain) {
+                "FC2" -> raw.filter { it.code.contains("FC2", true) || it.title.contains("FC2", true) || it.title.contains("PPV", true) }.take(30)
+                "歐美" -> raw.filter { isLikelyWestern(it) }.take(30)
+                else -> raw.take(30)
+            }
         }
 
     suspend fun fetchCategoryLive(domain: String, genreChip: String = "全部"): List<VideoCodeEntity> =
@@ -242,18 +267,39 @@ object CatalogHubFetcher {
             } else {
                 when (domain) {
                     "無碼" -> listOf("$origin/uncensored", "$origin/uncensored/page/2")
-                    "歐美" -> listOf("$origin/search/Melody", "$origin/search/Eva", "$origin/search/${encode("歐美")}")
-                    "FC2" -> listOf("$origin/search/FC2", "$origin/search/PPV", "$origin/uncensored/page/3")
+                    "歐美" -> listOf(
+                        "$origin/search/Melody+Marks",
+                        "$origin/search/Eva+Elfie",
+                        "$origin/search/Angela+White",
+                        "$origin/search/Riley+Reid"
+                    )
+                    "FC2" -> listOf("$origin/search/FC2-PPV", "$origin/search/FC2")
                     "動漫" -> listOf("$origin/search/COS", "$origin/search/VR", "$origin/search/${encode("動漫")}")
                     else -> listOf("$origin/", "$origin/page/2")
                 }
             }
             val tag = if (genreChip != "全部") "$domain,$genreChip" else domain
-            crawlMovieUrls(urls = urls, categoryTag = tag, limit = 24)
+            val raw = crawlMovieUrls(urls = urls, categoryTag = tag, limit = 30)
+            if (genreChip == "全部") {
+                when (domain) {
+                    "FC2" -> raw.filter { it.code.contains("FC2", true) || it.title.contains("FC2", true) || it.title.contains("PPV", true) }.take(24)
+                    "歐美" -> raw.filter { isLikelyWestern(it) }.take(24)
+                    else -> raw.take(24)
+                }
+            } else {
+                raw.take(24)
+            }
         }
 
-    suspend fun fetchActorsLive(domain: String): List<ActressEntity> = withContext(Dispatchers.IO) {
+    private fun isLikelyWestern(item: VideoCodeEntity): Boolean {
+        val prefix = item.code.uppercase().substringBefore("-")
+        val titleLow = item.title.lowercase()
+        return westernHintTokens.any { it in titleLow } || prefix !in jpOnlyPrefixes
+    }
+
+    suspend fun fetchActorsLive(domain: String, page: Int = 1): List<ActressEntity> = withContext(Dispatchers.IO) {
         val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
+        val safePage = page.coerceAtLeast(1)
         when (domain) {
             "有碼(男)" -> curatedMaleActors.map { (name, note) ->
                 ActressEntity(
@@ -271,14 +317,14 @@ object CatalogHubFetcher {
                     val jpFirst = note.substringBefore("/").trim()
                     var avatar = ""
                     var starUrl = "$origin/search/${encode(enName)}"
-                    if (idx < 6) {
+                    if (idx < 8) {
                         val hit = runCatching {
                             val url = "$origin/searchstar/${encode(jpFirst.ifBlank { enName })}"
                             val html = JavBusFetcher.fetchHtml(url, connectMs = 6_000, readMs = 8_000)
                             JavBusFetcher.parseStarsFromHtml(html, url).firstOrNull()
                         }.getOrNull()
                         if (hit != null) {
-                            avatar = hit.avatarUrl
+                            avatar = if (isValidPortraitUrl(hit.avatarUrl)) hit.avatarUrl else ""
                             starUrl = hit.starUrl
                         }
                     }
@@ -292,18 +338,22 @@ object CatalogHubFetcher {
                 }
                 results
             }
-            "無碼" -> crawlStarsFromUrls(
-                urls = listOf("$origin/uncensored/actresses", "$origin/uncensored/actresses/2"),
-                tags = "無碼",
-                limit = 45
-            )
+            "無碼" -> {
+                val urls = if (safePage == 1) {
+                    listOf("$origin/uncensored/actresses", "$origin/uncensored/actresses/2")
+                } else {
+                    listOf("$origin/uncensored/actresses/$safePage", "$origin/uncensored/actresses/${safePage + 1}")
+                }
+                crawlStarsFromUrls(urls = urls, tags = "無碼", limit = 60)
+            }
             else -> {
-                val primary = crawlStarsFromUrls(
-                    urls = listOf("$origin/actresses", "$origin/actresses/2"),
-                    tags = "推薦,有碼(女)",
-                    limit = 50
-                )
-                if (primary.size >= 15) primary else {
+                val urls = if (safePage == 1) {
+                    listOf("$origin/actresses", "$origin/actresses/2", "$origin/actresses/3")
+                } else {
+                    listOf("$origin/actresses/$safePage", "$origin/actresses/${safePage + 1}")
+                }
+                val primary = crawlStarsFromUrls(urls = urls, tags = "推薦,有碼(女)", limit = 90)
+                if (primary.size >= 20 || safePage > 1) primary else {
                     val avLeague = runCatching {
                         val html = JavBusFetcher.fetchHtml(AV_LEAGUE_TOP_URL, connectMs = 8_000, readMs = 10_000)
                         parseAvLeagueStars(html, AV_LEAGUE_TOP_URL, tags = "推薦,有碼(女)", limit = 36)
@@ -324,18 +374,24 @@ object CatalogHubFetcher {
                 val cleanName = JavBusFetcher.cleanActressName(actor.name)
                 if (cleanName.isEmpty()) continue
                 val key = ScriptConverter.foldForMatch(cleanName)
+                val validAvatar = if (isValidPortraitUrl(actor.avatarUrl)) actor.avatarUrl else ""
                 val prev = map[key]
                 if (prev == null) {
-                    map[key] = actor.copy(name = cleanName)
+                    map[key] = actor.copy(name = cleanName, avatarUrl = validAvatar)
                 } else {
                     val mergedTags = (prev.tags.split(",") + actor.tags.split(","))
                         .map { it.trim() }
                         .filter { it.isNotEmpty() }
                         .distinct()
                         .joinToString(",")
+                    val bestAvatar = when {
+                        isValidPortraitUrl(prev.avatarUrl) -> prev.avatarUrl
+                        validAvatar.isNotBlank() -> validAvatar
+                        else -> ""
+                    }
                     map[key] = prev.copy(
                         tags = mergedTags,
-                        avatarUrl = prev.avatarUrl.ifBlank { actor.avatarUrl },
+                        avatarUrl = bestAvatar,
                         sourceSite = prev.sourceSite.ifBlank { actor.sourceSite },
                         notes = prev.notes.ifBlank { actor.notes }
                     )

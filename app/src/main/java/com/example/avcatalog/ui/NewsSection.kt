@@ -1,7 +1,5 @@
 package com.example.avcatalog.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -328,7 +325,7 @@ fun NewsFeedPanel(
                         isSearchingNews -> "正在各資訊站實時搜尋「$newsQuery」..."
                         isLoading -> "正在拉取 12 大分類資訊站內容..."
                         newsQuery.isNotBlank() -> "本地暫無「$newsQuery」相關資訊，點擊下方「聯網搜全站」抓取"
-                        activeSource != null -> "「${activeSource.name}」暫無抓取記錄，可刷新重試或直接打開原站"
+                        activeSource != null -> "「${activeSource.name}」暫無抓取記錄，點擊刷新重試"
                         else -> "當前分類暫無資訊，點擊刷新拉取最新內容"
                     },
                     color = NewsTextSecondary,
@@ -353,40 +350,6 @@ fun NewsFeedPanel(
                             colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White)
                         ) {
                             Text(if (isLoading) "拉取中..." else "立即刷新")
-                        }
-                        if (activeSource != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeSource.homeUrl)))
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("打開原站")
-                            }
-                        }
-                    }
-                }
-
-                // Direct source portal shortcuts for visible category
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("直達本分類站點：", color = NewsTextSecondary, fontSize = 11.sp)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    visibleSources.forEach { src ->
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.homeUrl)))
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(src.name, fontSize = 11.sp, color = sourceAccentColor(src.id))
                         }
                     }
                 }
@@ -847,21 +810,11 @@ fun NewsArticleReaderDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("關閉", color = NewsTextSecondary)
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = NewsBlue, contentColor = Color.White),
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.url)))
-                            }
-                        }
+                        onClick = onDismiss
                     ) {
-                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("瀏覽器打開")
+                        Text("關閉")
                     }
                 }
             }
