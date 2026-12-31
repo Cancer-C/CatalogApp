@@ -210,42 +210,39 @@ object CatalogHubFetcher {
             val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
             val urls = when (domain) {
                 "有碼" -> when (period) {
-                    "周榜" -> listOf("$origin/page/2", "$origin/page/3")
-                    "月榜" -> listOf("$origin/page/4", "$origin/page/5")
-                    else -> listOf("$origin/", "$origin/page/1")
+                    "周榜" -> (6..9).map { "$origin/page/$it" }
+                    "月榜" -> (11..14).map { "$origin/page/$it" }
+                    else -> (1..4).map { "$origin/page/$it" }
                 }
                 "TOP250" -> when (period) {
-                    "周榜" -> listOf("$origin/search/${encode("合集")}", "$origin/search/4K")
-                    "月榜" -> listOf("$origin/search/${encode("8時間")}", "$origin/search/BEST")
-                    else -> listOf("$origin/search/BEST", "$origin/search/1080p", "$origin/genre/sub")
+                    "周榜" -> listOf("$origin/search/${encode("合集")}", "$origin/search/${encode("合集")}/2", "$origin/search/4K", "$origin/search/4K/2")
+                    "月榜" -> listOf("$origin/search/${encode("8時間")}", "$origin/search/${encode("ベスト")}", "$origin/search/${encode("ベスト")}/2", "$origin/search/${encode("4時間")}")
+                    else -> listOf("$origin/search/BEST", "$origin/search/BEST/2", "$origin/search/1080p", "$origin/genre/sub")
                 }
                 "看熱播" -> when (period) {
-                    "周榜" -> listOf("$origin/search/${encode("新人")}", "$origin/search/${encode("巨乳")}")
-                    "月榜" -> listOf("$origin/search/${encode("人妻")}", "$origin/search/${encode("素人")}")
-                    else -> listOf("$origin/search/${encode("字幕")}", "$origin/genre/sub/2")
+                    "周榜" -> listOf("$origin/search/${encode("新人")}", "$origin/search/${encode("新人")}/2", "$origin/search/${encode("巨乳")}", "$origin/search/${encode("巨乳")}/2")
+                    "月榜" -> listOf("$origin/search/${encode("人妻")}", "$origin/search/${encode("人妻")}/2", "$origin/search/${encode("素人")}", "$origin/search/${encode("素人")}/2")
+                    else -> listOf("$origin/search/${encode("字幕")}", "$origin/search/${encode("字幕")}/2", "$origin/genre/sub/2", "$origin/genre/sub/3")
                 }
                 "無碼" -> when (period) {
-                    "周榜" -> listOf("$origin/uncensored/page/2")
-                    "月榜" -> listOf("$origin/uncensored/page/3", "$origin/uncensored/page/4")
-                    else -> listOf("$origin/uncensored", "$origin/uncensored/page/1")
+                    "周榜" -> (6..9).map { "$origin/uncensored/page/$it" }
+                    "月榜" -> (11..14).map { "$origin/uncensored/page/$it" }
+                    else -> (1..4).map { "$origin/uncensored/page/$it" }
                 }
-                "歐美" -> listOf(
-                    "$origin/search/Melody+Marks",
-                    "$origin/search/Eva+Elfie",
-                    "$origin/search/Angela+White",
-                    "$origin/search/Riley+Reid"
-                )
+                "歐美" -> when (period) {
+                    "周榜" -> listOf("$origin/search/${encode("欧米")}", "$origin/search/${encode("欧米")}/2", "$origin/search/${encode("ハーフ")}", "$origin/search/${encode("アメリカ")}")
+                    "月榜" -> listOf("$origin/search/${encode("ロシア")}", "$origin/search/${encode("ヨーロッパ")}", "$origin/search/${encode("洋物")}", "$origin/search/${encode("外人")}")
+                    else -> listOf("$origin/search/${encode("白人")}", "$origin/search/${encode("白人")}/2", "$origin/search/${encode("金髪")}", "$origin/search/${encode("外国")}")
+                }
                 "FC2" -> listOf(
-                    "$origin/search/FC2-PPV",
                     "$origin/search/FC2"
                 )
-                else -> listOf("$origin/")
+                else -> (1..4).map { "$origin/page/$it" }
             }
-            val raw = crawlMovieUrls(urls = urls, categoryTag = domain, limit = 36)
+            val raw = crawlMovieUrls(urls = urls, categoryTag = domain, limit = 100)
             when (domain) {
-                "FC2" -> raw.filter { it.code.contains("FC2", true) || it.title.contains("FC2", true) || it.title.contains("PPV", true) }.take(30)
-                "歐美" -> raw.filter { isLikelyWestern(it) }.take(30)
-                else -> raw.take(30)
+                "FC2" -> raw.filter { Regex("^FC2-PPV-\\d{5,8}$", RegexOption.IGNORE_CASE).matches(it.code) }.take(100)
+                else -> raw.take(100)
             }
         }
 
@@ -253,41 +250,32 @@ object CatalogHubFetcher {
         withContext(Dispatchers.IO) {
             val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
             val urls = if (genreChip != "全部") {
-                when (genreChip) {
-                    "字幕" -> listOf("$origin/genre/sub", "$origin/search/${encode("字幕")}")
-                    "巨乳" -> listOf("$origin/search/${encode("巨乳")}")
-                    "人妻" -> listOf("$origin/search/${encode("人妻")}")
-                    "素人" -> listOf("$origin/search/${encode("素人")}")
-                    "制服" -> listOf("$origin/search/${encode("制服")}")
-                    "VR" -> listOf("$origin/search/VR")
-                    "中出" -> listOf("$origin/search/${encode("中出")}")
-                    "單體" -> listOf("$origin/search/${encode("單體")}")
-                    else -> listOf("$origin/search/${encode(genreChip)}")
+                val kw = when (genreChip) {
+                    "字幕" -> listOf("$origin/genre/sub", "$origin/genre/sub/2", "$origin/search/${encode("字幕")}", "$origin/search/${encode("字幕")}/2")
+                    else -> (1..4).map { p -> if (p == 1) "$origin/search/${encode(genreChip)}" else "$origin/search/${encode(genreChip)}/$p" }
                 }
+                kw
             } else {
                 when (domain) {
-                    "無碼" -> listOf("$origin/uncensored", "$origin/uncensored/page/2")
+                    "無碼" -> (1..4).map { "$origin/uncensored/page/$it" }
                     "歐美" -> listOf(
-                        "$origin/search/Melody+Marks",
-                        "$origin/search/Eva+Elfie",
-                        "$origin/search/Angela+White",
-                        "$origin/search/Riley+Reid"
+                        "$origin/search/${encode("白人")}",
+                        "$origin/search/${encode("白人")}/2",
+                        "$origin/search/${encode("金髪")}",
+                        "$origin/search/${encode("外国")}",
+                        "$origin/search/${encode("欧米")}"
                     )
-                    "FC2" -> listOf("$origin/search/FC2-PPV", "$origin/search/FC2")
-                    "動漫" -> listOf("$origin/search/COS", "$origin/search/VR", "$origin/search/${encode("動漫")}")
-                    else -> listOf("$origin/", "$origin/page/2")
+                    "FC2" -> listOf("$origin/search/FC2")
+                    "動漫" -> listOf("$origin/search/COS", "$origin/search/COS/2", "$origin/search/VR", "$origin/search/VR/2")
+                    else -> (1..4).map { "$origin/page/$it" }
                 }
             }
             val tag = if (genreChip != "全部") "$domain,$genreChip" else domain
-            val raw = crawlMovieUrls(urls = urls, categoryTag = tag, limit = 30)
-            if (genreChip == "全部") {
-                when (domain) {
-                    "FC2" -> raw.filter { it.code.contains("FC2", true) || it.title.contains("FC2", true) || it.title.contains("PPV", true) }.take(24)
-                    "歐美" -> raw.filter { isLikelyWestern(it) }.take(24)
-                    else -> raw.take(24)
-                }
+            val raw = crawlMovieUrls(urls = urls, categoryTag = tag, limit = 100)
+            if (genreChip == "全部" && domain == "FC2") {
+                raw.filter { Regex("^FC2-PPV-\\d{5,8}$", RegexOption.IGNORE_CASE).matches(it.code) }.take(100)
             } else {
-                raw.take(24)
+                raw.take(100)
             }
         }
 
@@ -301,43 +289,24 @@ object CatalogHubFetcher {
         val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
         val safePage = page.coerceAtLeast(1)
         when (domain) {
-            "有碼(男)" -> curatedMaleActors.map { (name, note) ->
-                ActressEntity(
-                    name = name,
-                    tags = "男優,有碼(男)",
-                    sourceSite = "$origin/search/${encode(name)}",
-                    avatarUrl = "",
-                    notes = note
-                )
-            }
             "歐美(女)" -> {
-                val results = mutableListOf<ActressEntity>()
-                for ((idx, pair) in curatedWesternActresses.withIndex()) {
-                    val (enName, note) = pair
-                    val jpFirst = note.substringBefore("/").trim()
-                    var avatar = ""
-                    var starUrl = "$origin/search/${encode(enName)}"
-                    if (idx < 8) {
-                        val hit = runCatching {
-                            val url = "$origin/searchstar/${encode(jpFirst.ifBlank { enName })}"
-                            val html = JavBusFetcher.fetchHtml(url, connectMs = 6_000, readMs = 8_000)
-                            JavBusFetcher.parseStarsFromHtml(html, url).firstOrNull()
-                        }.getOrNull()
-                        if (hit != null) {
-                            avatar = if (isValidPortraitUrl(hit.avatarUrl)) hit.avatarUrl else ""
-                            starUrl = hit.starUrl
-                        }
+                val kws = listOf("メロディー", "エヴァ", "ラナ", "ライリー", "アンジェラ", "サーシャ", "ニコール", "マディソン", "アシュリー", "ジェシカ")
+                val urls = kws.map { "$origin/searchstar/${encode(it)}" }
+                val crawled = crawlStarsFromUrls(urls = urls, tags = "歐美,歐美(女)", limit = 120)
+                if (crawled.size >= 12) crawled else {
+                    val fallback = curatedWesternActresses.map { (enName, note) ->
+                        ActressEntity(
+                            name = enName,
+                            tags = "歐美,歐美(女)",
+                            sourceSite = "$origin/search/${encode(enName.substringBefore(" "))}",
+                            avatarUrl = "",
+                            notes = note
+                        )
                     }
-                    results += ActressEntity(
-                        name = enName,
-                        tags = "歐美,歐美(女)",
-                        sourceSite = starUrl,
-                        avatarUrl = avatar,
-                        notes = note
-                    )
+                    mergeActressLists(crawled, fallback)
                 }
-                results
             }
+            "FC2" -> emptyList()
             "無碼" -> {
                 val urls = if (safePage == 1) {
                     listOf("$origin/uncensored/actresses", "$origin/uncensored/actresses/2")

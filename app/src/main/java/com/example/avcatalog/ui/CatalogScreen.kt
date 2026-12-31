@@ -179,7 +179,7 @@ fun CatalogScreen(
     var showAdvancedSheet by remember { mutableStateOf(false) }
     var advFilter by remember { mutableStateOf(AdvancedFilterState()) }
 
-    val actorDomains = listOf("推薦", "有碼(女)", "有碼(男)", "無碼", "歐美(女)")
+    val actorDomains = listOf("推薦", "有碼(女)", "無碼", "歐美(女)", "FC2")
     var actorDomain by rememberSaveable { mutableStateOf("推薦") }
 
     val autoAttemptedKeys = remember { mutableStateMapOf<String, Boolean>() }
@@ -290,14 +290,15 @@ fun CatalogScreen(
 
     val filteredActresses = remember(mergedActresses, searchText, aliasVersion, actorDomain) {
         val list = mergedActresses.filter { item ->
+            if (item.tags.contains("男優") || item.tags.contains("有碼(男)")) return@filter false
             val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
             val domOk = when (actorDomain) {
-                "推薦" -> true
+                "推薦" -> !item.tags.contains("FC2賣家")
                 "有碼(女)" -> item.tags.contains("有碼(女)") ||
-                    (!item.tags.contains("無碼") && !item.tags.contains("男優") && !item.tags.contains("歐美"))
-                "有碼(男)" -> item.tags.contains("男優") || item.tags.contains("有碼(男)")
+                    (!item.tags.contains("無碼") && !item.tags.contains("歐美") && !item.tags.contains("FC2"))
                 "無碼" -> item.tags.contains("無碼")
                 "歐美(女)" -> item.tags.contains("歐美")
+                "FC2" -> item.tags.contains("FC2")
                 else -> true
             }
             qOk && domOk
@@ -534,11 +535,13 @@ fun CatalogScreen(
                     }
                     val rankedActresses = remember(mergedActresses, rankDomain, searchText, aliasVersion) {
                         mergedActresses.filter { item ->
+                            if (item.tags.contains("男優") || item.tags.contains("有碼(男)")) return@filter false
                             val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
                             val domOk = when (rankDomain) {
                                 "無碼" -> item.tags.contains("無碼")
                                 "歐美" -> item.tags.contains("歐美")
-                                else -> !item.tags.contains("男優")
+                                "FC2" -> item.tags.contains("FC2")
+                                else -> !item.tags.contains("FC2賣家")
                             }
                             qOk && domOk
                         }.sortedByDescending {
