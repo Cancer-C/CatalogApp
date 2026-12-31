@@ -24,7 +24,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1095,6 +1097,16 @@ fun MagnetSearchDialog(
                 }
             }
 
+            var seekHint by remember(activeFullscreenView) { mutableStateOf("") }
+            var seekHintTick by remember(activeFullscreenView) { mutableIntStateOf(0) }
+
+            LaunchedEffect(seekHintTick) {
+                if (seekHintTick > 0) {
+                    kotlinx.coroutines.delay(900L)
+                    seekHint = ""
+                }
+            }
+
             DisposableEffect(activeFullscreenView) {
                 onDispose {
                     setSystemBarsHidden(false)
@@ -1105,12 +1117,24 @@ fun MagnetSearchDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    ) {
-                        showHud = !showHud
-                        if (showHud) hudInteractionTick++
+                    .pointerInput(activeFullscreenView) {
+                        detectTapGestures(
+                            onTap = {
+                                showHud = !showHud
+                                if (showHud) hudInteractionTick++
+                            },
+                            onDoubleTap = { offset ->
+                                if (offset.x < size.width / 2f) {
+                                    runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-30)")
+                                    seekHint = "⏪ 快退 30 秒"
+                                    seekHintTick++
+                                } else {
+                                    runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+30)")
+                                    seekHint = "⏩ 快進 30 秒"
+                                    seekHintTick++
+                                }
+                            }
+                        )
                     }
             ) {
                 AndroidView(
@@ -1130,14 +1154,33 @@ fun MagnetSearchDialog(
                     }
                 )
 
+                if (seekHint.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(if (seekHint.startsWith("⏪")) Alignment.CenterStart else Alignment.CenterEnd)
+                            .padding(horizontal = 42.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xAA000000))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = seekHint,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
                 if (showHud) {
-                    // Top bar: exit fullscreen button
+                    // Top bar: title + exit fullscreen button
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .background(Color(0x88000000))
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .displayCutoutPadding()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1169,103 +1212,64 @@ fun MagnetSearchDialog(
                         }
                     }
 
-                    // Center controls: -10s, play/pause, +10s
+                    // Bottom bar: compact play/pause + always-visible progress slider + time readout
+                    val safeDuration = durationSec.coerceAtLeast(1f)
+                    val shownCurrent = (if (isSeeking) seekValue else currentSec).coerceIn(0f, safeDuration)
                     Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color(0x99000000))
+                            .navigationBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(start = 16.dp, end = 20.dp, top = 6.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         IconButton(
-                            onClick = { runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-10)") },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Replay10,
-                                contentDescription = "快退10秒",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-
-                        IconButton(
                             onClick = { runVideoJs("if(v.paused){v.play();}else{v.pause();}") },
-                            modifier = Modifier
-                                .size(66.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xBB000000))
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 imageVector = if (isVideoPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                 contentDescription = if (isVideoPaused) "播放" else "暫停",
                                 tint = Color.White,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-
-                        IconButton(
-                            onClick = {
-                                runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+10)")
+                        Text(
+                            text = formatVideoSeconds(shownCurrent),
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                        Slider(
+                            value = shownCurrent,
+                            onValueChange = { v ->
+                                isSeeking = true
+                                seekValue = v
+                                hudInteractionTick++
                             },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Forward10,
-                                contentDescription = "快進10秒",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
-
-                    // Bottom bar: progress slider + time readout
-                    if (durationSec > 0f) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(Color(0x88000000))
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = formatVideoSeconds(if (isSeeking) seekValue else currentSec),
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                            Slider(
-                                value = (if (isSeeking) seekValue else currentSec).coerceIn(0f, durationSec),
-                                onValueChange = { v ->
-                                    isSeeking = true
-                                    seekValue = v
-                                    hudInteractionTick++
-                                },
-                                onValueChangeFinished = {
-                                    val target = seekValue
-                                    isSeeking = false
-                                    currentSec = target
+                            onValueChangeFinished = {
+                                val target = seekValue
+                                isSeeking = false
+                                currentSec = target
+                                if (durationSec > 0f) {
                                     runVideoJs("v.currentTime=$target")
-                                },
-                                valueRange = 0f..durationSec,
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = ToolBlue,
-                                    activeTrackColor = ToolBlue,
-                                    inactiveTrackColor = Color(0x66FFFFFF)
-                                )
+                                }
+                            },
+                            valueRange = 0f..safeDuration,
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = ToolBlue,
+                                activeTrackColor = ToolBlue,
+                                inactiveTrackColor = Color(0x66FFFFFF)
                             )
-                            Text(
-                                text = formatVideoSeconds(durationSec),
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                        }
+                        )
+                        Text(
+                            text = if (durationSec > 0f) formatVideoSeconds(durationSec) else "--:--",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }
