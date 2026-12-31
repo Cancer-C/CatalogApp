@@ -1036,9 +1036,9 @@ fun ImageRecognitionDialog(
                     }
 
                     val modeTip = when (selectedMode) {
-                        "識演員" -> "選取女優臉部截圖：優先調用 XSList 人臉識別，並可直接在內置視窗切換 Yandex / Google 檢索，全程不跳轉外部瀏覽器。"
-                        "識影片" -> "選取影片畫面截圖：自動上傳並在 App 內置視窗展示多引擎識片結果，自動提取頁面番號一鍵入庫。"
-                        else -> "選取封面或劇情截圖：全程在 App 內置以圖搜圖，支援 Yandex / Google / XSList / Bing / SauceNAO 自由切換。"
+                        "識演員" -> "選取女優臉部截圖：支援 XSList / Whos.TV / AVScan 專用人臉識別，內置開啟自動帶入已選圖片。"
+                        "識影片" -> "選取影片畫面截圖：使用 AVScan / Whos.TV / XSList 專用識別，自動提取頁面番號一鍵入庫。"
+                        else -> "選取封面或劇情截圖：已移除 Google/Bing，專注 AVScan / Whos.TV / XSList 三大 AV 識圖站點。"
                     }
                     Text(modeTip, fontSize = 12.sp, color = ToolTextSecondary)
 
@@ -1277,11 +1277,11 @@ fun ImageRecognitionDialog(
                                 }
                             }
 
-                            if (res.uploadedImageUrl.startsWith("http") && res.engineLinks.isNotEmpty()) {
+                            if (res.engineLinks.isNotEmpty()) {
                                 item {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = "內置檢視完整結果頁（已自動帶入圖片，無需重複上傳）",
+                                            text = "專用 AV 識圖引擎（內置開啟，自動帶入已選圖片）",
                                             fontSize = 11.sp,
                                             color = ToolTextSecondary
                                         )
@@ -1293,7 +1293,7 @@ fun ImageRecognitionDialog(
                                         ) {
                                             res.engineLinks.forEachIndexed { idx, link ->
                                                 OutlinedButton(
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                                     onClick = { openEngineInApp(res.engineLinks, idx) }
                                                 ) {
                                                     Text(link.name.substringBefore(" "), fontSize = 11.sp)

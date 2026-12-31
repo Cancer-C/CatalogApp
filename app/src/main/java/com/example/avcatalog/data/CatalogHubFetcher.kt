@@ -250,11 +250,21 @@ object CatalogHubFetcher {
         withContext(Dispatchers.IO) {
             val origin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
             val urls = if (genreChip != "全部") {
-                val kw = when (genreChip) {
-                    "字幕" -> listOf("$origin/genre/sub", "$origin/genre/sub/2", "$origin/search/${encode("字幕")}", "$origin/search/${encode("字幕")}/2")
-                    else -> (1..4).map { p -> if (p == 1) "$origin/search/${encode(genreChip)}" else "$origin/search/${encode(genreChip)}/$p" }
+                val searchBase = when (domain) {
+                    "無碼" -> "$origin/uncensored/search"
+                    else -> "$origin/search"
                 }
-                kw
+                val q = when (domain) {
+                    "歐美" -> "$genreChip 白人"
+                    "FC2" -> "FC2 $genreChip"
+                    else -> genreChip
+                }
+                when {
+                    domain != "無碼" && domain != "歐美" && domain != "FC2" && genreChip == "字幕" ->
+                        listOf("$origin/genre/sub", "$origin/genre/sub/2", "$origin/search/${encode("字幕")}", "$origin/search/${encode("字幕")}/2")
+                    else ->
+                        (1..4).map { p -> if (p == 1) "$searchBase/${encode(q)}" else "$searchBase/${encode(q)}/$p" }
+                }
             } else {
                 when (domain) {
                     "無碼" -> (1..4).map { "$origin/uncensored/page/$it" }

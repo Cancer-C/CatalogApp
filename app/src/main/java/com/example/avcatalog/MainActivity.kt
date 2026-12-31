@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
                 val refreshCategory: (String, String) -> Unit = { domain, genreChip ->
                     scope.launch {
                         isLoadingHub = true
-                        val key = if (genreChip != "全部") genreChip else domain
+                        val key = if (genreChip != "全部") "$domain|$genreChip" else domain
                         hubStatusNote = "正在抓取「$key」分類影片..."
                         val liveList = runCatching { CatalogHubFetcher.fetchCategoryLive(domain, genreChip) }
                             .getOrDefault(emptyList())

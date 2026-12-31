@@ -585,8 +585,22 @@ fun CatalogScreen(
                 }
 
                 2 -> {
-                    val activeCatKey = if (categoryGenreChip != "全部") categoryGenreChip else categoryDomain
-                    val remoteCatCodes = categoryCodesByKey[activeCatKey].orEmpty()
+                    val activeCatKey = if (categoryGenreChip != "全部") "$categoryDomain|$categoryGenreChip" else categoryDomain
+                    val remoteCompositeCodes = categoryCodesByKey[activeCatKey].orEmpty()
+                    val remoteDomainCodes = categoryCodesByKey[categoryDomain].orEmpty()
+                    val remoteGenreFallback = if (categoryGenreChip != "全部" && remoteCompositeCodes.isEmpty()) {
+                        remoteDomainCodes.filter {
+                            it.category.contains(categoryGenreChip, ignoreCase = true) ||
+                                it.title.contains(categoryGenreChip, ignoreCase = true)
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    val remoteCatCodes = when {
+                        categoryGenreChip == "全部" -> remoteDomainCodes
+                        remoteCompositeCodes.isNotEmpty() -> remoteCompositeCodes
+                        else -> remoteGenreFallback
+                    }
                     val catCodes = remember(
                         remoteCatCodes, codes, categoryDomain, categoryGenreChip,
                         searchText, aliasVersion, sortDesc, advFilter
@@ -1477,17 +1491,12 @@ private fun FullscreenImageGalleryDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color(0x88000000))
+                        .background(Color(0x99000000))
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "雙指縮放 · 雙擊放大 · 左右滑動切換",
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 11.sp
-                    )
                     if (images.size > 1) {
                         LazyRow(
                             state = thumbState,
@@ -1635,8 +1644,6 @@ private fun HomeTabContent(
 ) {
     val quickActions = listOf(
         "AV資訊" to Icons.Default.Article,
-        "看熱播" to Icons.Default.LocalFireDepartment,
-        "公告" to Icons.Default.Campaign,
         "手氣不錯" to Icons.Default.Casino,
         "識片" to Icons.Default.ImageSearch,
         "找磁鏈" to Icons.Default.Link,

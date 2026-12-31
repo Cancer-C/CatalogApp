@@ -125,11 +125,19 @@ def fetch_html(url: str, cookie: str = "", timeout: int = 12, use_cache: bool = 
     if cookie:
         headers["Cookie"] = cookie
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        html = resp.read().decode("utf-8", errors="ignore")
-    if use_cache and "error code: 1015" not in html.lower():
-        _HTML_CACHE[url] = html
-    return html
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            if use_cache and "error code: 1015" not in html.lower():
+                _HTML_CACHE[url] = html
+            return html
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 503) and attempt < 2:
+                time.sleep(2.5 * (attempt + 1))
+                continue
+            raise
+    return ""
 
 
 def normalize_code(raw: str) -> str:

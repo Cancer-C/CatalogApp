@@ -408,7 +408,7 @@ object FeatureToolsFetcher {
             detectedCodes.isNotEmpty() || detectedActors.isNotEmpty() || webResults.isNotEmpty() ->
                 "已識別：${detectedCodes.size} 個番號 · ${detectedActors.size} 位演員 · ${webResults.size} 條匹配結果"
             uploadedUrl.isNotBlank() ->
-                "已完成自動檢索，未直接解析到文字番號；點擊下方「在內置視窗檢視」可切換 Yandex / Google 結果"
+                "已完成自動檢索，未直接解析到文字番號；點擊下方按鈕可在內置視窗使用 AVScan / Whos.TV / XSList 識別"
             else ->
                 "自動識別未命中，請確認網路連線或更換更清晰的封面/臉部截圖"
         }
@@ -555,33 +555,21 @@ object FeatureToolsFetcher {
     }
 
     fun buildEngineLinks(imageUrl: String): List<ReverseSearchEngineLink> {
-        val hasUrl = imageUrl.startsWith("http")
-        val enc = if (hasUrl) encode(imageUrl) else ""
         return listOf(
             ReverseSearchEngineLink(
-                name = "Yandex 以圖搜圖",
-                badge = "識片最強",
-                url = if (hasUrl) "https://yandex.com/images/search?rpt=imageview&url=$enc" else "https://yandex.com/images/"
+                name = "AVScan 以圖識片",
+                badge = "專識番號",
+                url = "https://avscan.cc/zh/"
             ),
             ReverseSearchEngineLink(
-                name = "Google Lens 視覺搜圖",
-                badge = "精準綜合",
-                url = if (hasUrl) "https://lens.google.com/uploadbyurl?url=$enc" else "https://images.google.com/"
+                name = "Whos.TV 以圖識女優",
+                badge = "人臉識別",
+                url = "https://whos.tv/"
             ),
             ReverseSearchEngineLink(
                 name = "XSList AV 人臉識演員",
                 badge = "專識女優",
                 url = "https://xslist.org/zh"
-            ),
-            ReverseSearchEngineLink(
-                name = "Bing 以圖搜圖",
-                badge = "免翻牆備用",
-                url = if (hasUrl) "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:$enc" else "https://www.bing.com/visualsearch"
-            ),
-            ReverseSearchEngineLink(
-                name = "SauceNAO 截圖溯源",
-                badge = "動漫/劇照",
-                url = if (hasUrl) "https://saucenao.com/search.php?url=$enc" else "https://saucenao.com/"
             )
         )
     }

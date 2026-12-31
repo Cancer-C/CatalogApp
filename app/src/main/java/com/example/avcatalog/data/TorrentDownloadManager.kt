@@ -61,13 +61,23 @@ object TorrentDownloadManager {
 
     private val publicTrackers = listOf(
         "udp://tracker.opentrackr.org:1337/announce",
+        "http://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
         "udp://tracker.bittor.pw:1337/announce",
         "udp://public.popcorn-tracker.org:6969/announce",
         "udp://tracker.dler.org:6969/announce",
+        "http://tracker.dler.org:6969/announce",
         "udp://exodus.desync.com:6969/announce",
-        "http://nyaa.tracker.wf:7777/announce"
+        "udp://open.demonii.com:1337/announce",
+        "udp://tracker.openbittorrent.com:6969/announce",
+        "http://tracker.openbittorrent.com:80/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://movies.zsw.ca:6969/announce",
+        "udp://tracker.moeking.me:6969/announce",
+        "http://nyaa.tracker.wf:7777/announce",
+        "udp://tracker.cyberia.is:6969/announce"
     )
 
     private val dhtBootstrapRouters = listOf(
@@ -222,7 +232,11 @@ object TorrentDownloadManager {
                 val sm = ensureSession(appCtx)
                 val existingHandle = handles[hash]
                 if (existingHandle != null && existingHandle.isValid) {
-                    existingHandle.resume()
+                    runCatching {
+                        existingHandle.resume()
+                        existingHandle.forceReannounce()
+                        existingHandle.forceDhtAnnounce()
+                    }
                     taskMeta[hash]?.let { prev ->
                         taskMeta[hash] = prev.copy(
                             isPaused = false,
@@ -231,11 +245,16 @@ object TorrentDownloadManager {
                         )
                     }
                 } else {
-                    sm.download(enrichedMagnet, saveDir, torrent_flags_t())
+                    if (!saveDir.exists()) saveDir.mkdirs()
+                    synchronized(sessionLock) {
+                        if (!handles.containsKey(hash)) {
+                            sm.download(enrichedMagnet, saveDir, torrent_flags_t())
+                        }
+                    }
                     taskMeta[hash]?.let { prev ->
                         taskMeta[hash] = prev.copy(
                             isPaused = false,
-                            stateText = "正在連接 DHT / Tracker 獲取種子資訊...",
+                            stateText = "正在連接 DHT / 18 個 Tracker 獲取種子資訊...",
                             errorMessage = ""
                         )
                     }
@@ -338,9 +357,16 @@ object TorrentDownloadManager {
                 setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), true)
                 setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true)
                 setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true)
+                setBoolean(settings_pack.bool_types.enable_ip_notifier.swigValue(), false)
+                setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+                setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
                 setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), dhtBootstrapRouters)
-                setInteger(settings_pack.int_types.connections_limit.swigValue(), 120)
+                setInteger(settings_pack.int_types.connections_limit.swigValue(), 200)
                 setInteger(settings_pack.int_types.active_downloads.swigValue(), 4)
+                setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+                setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
+                setInteger(settings_pack.int_types.download_rate_limit.swigValue(), 0)
+                setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), 0)
             }
             val sm = SessionManager()
             sm.addListener(object : AlertListener {
@@ -358,7 +384,11 @@ object TorrentDownloadManager {
                                 if (hex.isNotBlank()) {
                                     handles[hex] = handle
                                 }
-                                runCatching { handle.resume() }
+                                runCatching {
+                                    handle.resume()
+                                    handle.forceReannounce()
+                                    handle.forceDhtAnnounce()
+                                }
                             }
                             AlertType.TORRENT_FINISHED -> {
                                 val handle = (alert as TorrentFinishedAlert).handle()
