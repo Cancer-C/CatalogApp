@@ -42,7 +42,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
+import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 private val JdbBg = Color(0xFFFFFFFF)
 private val JdbSurface = Color(0xFFF5F6F8)
@@ -53,6 +56,25 @@ private val JdbTextPrimary = Color(0xFF222222)
 private val JdbTextSecondary = Color(0xFF8C939D)
 private val JdbBadgeRed = Color(0xFFE53935)
 private val JdbBadgeOrange = Color(0xFFEF6C00)
+
+private fun normalizeCoverUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val marker = "/img?u="
+    val lastIdx = trimmed.lastIndexOf(marker)
+    val target = if (lastIdx != -1) {
+        val inner = trimmed.substring(lastIdx + marker.length).substringBefore("&")
+        val decoded = runCatching { URLDecoder.decode(inner, "UTF-8") }.getOrDefault(inner)
+        if (decoded.startsWith("http")) decoded else trimmed
+    } else {
+        trimmed
+    }
+    return if (target.startsWith("http")) {
+        "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/img?u=${URLEncoder.encode(target, "UTF-8")}"
+    } else {
+        target
+    }
+}
 
 private data class DetailItem(
     val code: String,
@@ -400,6 +422,7 @@ fun CatalogScreen(
 
     detailItem?.let { item ->
         val isFav = item.code in favorites
+        val detailCover = normalizeCoverUrl(item.imageUrl)
         AlertDialog(
             containerColor = JdbBg,
             onDismissRequest = { detailItem = null },
@@ -411,10 +434,10 @@ fun CatalogScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (item.imageUrl.isNotBlank()) {
+                    if (detailCover != null) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
-                                .data(item.imageUrl)
+                                .data(detailCover)
                                 .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
                                 .crossfade(true)
                                 .build(),
@@ -826,10 +849,11 @@ private fun ActorTabContent(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(actresses, key = { "${it.id}_${it.name}" }) { actor ->
+                val avatarModel = normalizeCoverUrl(actor.avatarUrl)
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onActorClick(actor) }) {
                     AsyncImage(
-                        model = if (actor.avatarUrl.isBlank()) null else ImageRequest.Builder(context)
-                            .data(actor.avatarUrl)
+                        model = if (avatarModel == null) null else ImageRequest.Builder(context)
+                            .data(avatarModel)
                             .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
                             .crossfade(true)
                             .build(),
@@ -936,13 +960,14 @@ private fun MovieTwoColCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val coverModel = normalizeCoverUrl(item.coverUrl)
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
             modifier = Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(6.dp)).background(JdbSurface)
         ) {
             AsyncImage(
-                model = if (item.coverUrl.isBlank()) null else ImageRequest.Builder(context)
-                    .data(item.coverUrl)
+                model = if (coverModel == null) null else ImageRequest.Builder(context)
+                    .data(coverModel)
                     .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
                     .crossfade(true)
                     .build(),
