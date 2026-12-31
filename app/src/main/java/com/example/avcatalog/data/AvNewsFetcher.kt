@@ -21,8 +21,11 @@ data class NewsSourceSpec(
     val name: String,
     val homeUrl: String,
     val wpApiUrls: List<String> = emptyList(),
+    val wpCategorySlug: String = "",
+    val wpApiBase: String = "",
     val rssUrls: List<String> = emptyList(),
-    val htmlUrls: List<String> = listOf(homeUrl)
+    val htmlUrls: List<String> = listOf(homeUrl),
+    val cookie: String = ""
 )
 
 data class NewsArticle(
@@ -74,9 +77,11 @@ object AvNewsFetcher {
                 "https://www.playno1.com/portal.php?mod=rss&catid=3"
             ),
             htmlUrls = listOf(
+                "http://www.playno1.com/portal.php?mod=list&catid=3",
                 "https://www.playno1.com/portal.php?mod=list&catid=3",
-                "http://www.playno1.com/portal.php?mod=list&catid=3"
-            )
+                "http://www.playno1.com/"
+            ),
+            cookie = "playno1_age=1; isadult=1; over18=1; playno1=1; playno1_enter=1; r18=1"
         ),
         NewsSourceSpec(
             id = "clickme",
@@ -85,14 +90,24 @@ object AvNewsFetcher {
             wpApiUrls = emptyList(),
             rssUrls = listOf(
                 "https://r18.clickme.net/rss",
-                "https://r18.clickme.net/feed"
+                "https://r18.clickme.net/c/r18/rss",
+                "https://clickme.net/c/r18/rss"
             ),
-            htmlUrls = listOf("https://r18.clickme.net/")
+            htmlUrls = listOf(
+                "https://r18.clickme.net/",
+                "https://r18.clickme.net/c/r18",
+                "https://r18.clickme.net/c/av",
+                "https://clickme.net/c/r18",
+                "https://clickme.net/r18"
+            ),
+            cookie = "r18=1; over18=1; age_verified=1; is_r18=1"
         ),
         NewsSourceSpec(
             id = "idolblog",
             name = "Idol-Blog",
             homeUrl = "https://m.idol-blog.com/category/av-actress",
+            wpCategorySlug = "av-actress",
+            wpApiBase = "https://m.idol-blog.com/wp-json/wp/v2",
             wpApiUrls = listOf("https://m.idol-blog.com/wp-json/wp/v2/posts?per_page=15&_embed"),
             rssUrls = listOf(
                 "https://m.idol-blog.com/category/av-actress/feed/",
@@ -237,7 +252,19 @@ object AvNewsFetcher {
                 val mediaObj = mediaArr.optJSONObject(0)
                 cover = mediaObj?.optString("source_url").orEmpty().trim()
             }
-            if (cover.isEmpty() && contentHtml.isNotBlank()) {
+            if (!isValidNewsImage(cover)) {
+                cover = listOf(
+                    obj.optString("jetpack_featured_media_url").trim(),
+                    obj.optString("featured_image_url").trim(),
+                    obj.optJSONObject("yoast_head_json")
+                        ?.optJSONArray("og_image")
+                        ?.optJSONObject(0)
+                        ?.optString("url")
+                        .orEmpty()
+                        .trim()
+                ).firstOrNull { isValidNewsImage(it) }.orEmpty()
+            }
+            if (!isValidNewsImage(cover) && contentHtml.isNotBlank()) {
                 cover = extractFirstValidImage(Jsoup.parse(contentHtml, link))
             }
 
@@ -306,6 +333,8 @@ object AvNewsFetcher {
 
         val containerSelectors = when (source.id) {
             "playno1" -> listOf(
+                ".fire_float",
+                ".fire_all",
                 ".xld dl",
                 ".bm_c .bbda",
                 "dl.bbda",
@@ -318,7 +347,8 @@ object AvNewsFetcher {
                 ".list-item",
                 ".post-item",
                 ".card",
-                "div.item"
+                "div.item",
+                "li.item"
             )
             else -> listOf(
                 "article",
@@ -339,7 +369,7 @@ object AvNewsFetcher {
 
         for (box in containers) {
             val anchor = box.selectFirst(
-                "dt.xs2 a[href], h2 a[href], h3 a[href], .entry-title a[href], .post-title a[href], .title a[href], a[href*=article-], a[href*=mod=view], a[href]"
+                "h3 a[href], h2 a[href], dt.xs2 a[href], .entry-title a[href], .post-title a[href], .title a[href], a[href*=article-], a[href*=mod=view], a[href]"
             ) ?: continue
             val href = anchor.absUrl("href").trim()
             if (!isArticleUrl(href, source) || !seenUrls.add(href)) continue
@@ -352,7 +382,7 @@ object AvNewsFetcher {
             if (title.length < 4) continue
 
             val summary = listOf(
-                box.selectFirst("dd.xs2, .entry-summary, .entry-content, .excerpt, .summary, .desc, p")?.text().orEmpty()
+                box.selectFirst("dd.xs2, .fire_p, .entry-summary, .entry-content, .excerpt, .summary, .desc, p")?.text().orEmpty()
             ).firstOrNull { it.isNotBlank() && it.trim() != title }.orEmpty()
                 .replace(Regex("\\s+"), " ")
                 .trim()
@@ -423,11 +453,12 @@ object AvNewsFetcher {
         }
         val sourceHost = runCatching { URL(source.homeUrl).host.lowercase().removePrefix("www.").removePrefix("m.") }.getOrDefault("")
         val linkHost = runCatching { URL(url).host.lowercase().removePrefix("www.").removePrefix("m.") }.getOrDefault("")
-        if (sourceHost.isNotEmpty() && linkHost != sourceHost && !linkHost.endsWith(".$sourceHost")) {
+        val baseDomain = sourceHost.split(".").takeLast(2).joinToString(".")
+        if (baseDomain.isNotEmpty() && linkHost != baseDomain && !linkHost.endsWith(".$baseDomain")) {
             return false
         }
         return when (source.id) {
-            "playno1" -> low.contains("article-") || low.contains("mod=view")
+            "playno1" -> low.contains("article-") || low.contains("mod=view") || low.contains("thread-") || low.contains("viewthread")
             "clickme" -> low.contains("/r/") || low.contains("/c/") || low.contains("/article") || Regex("""/\d{4,}""").containsMatchIn(low)
             else -> {
                 val path = runCatching { URL(url).path.trim('/') }.getOrDefault("")
@@ -482,9 +513,30 @@ object AvNewsFetcher {
     private fun fetchSourceLive(source: NewsSourceSpec): Pair<List<NewsArticle>, String?> {
         val errors = mutableListOf<String>()
 
+        // 0. Category-filtered WordPress REST API (e.g. idol-blog av-actress)
+        if (source.wpCategorySlug.isNotBlank() && source.wpApiBase.isNotBlank()) {
+            val catRes = runCatching {
+                val catUrl = "${source.wpApiBase}/categories?slug=${source.wpCategorySlug}"
+                val cats = JSONArray(fetchTextAutoCharset(catUrl, connectMs = 5_000, readMs = 7_000, cookie = source.cookie))
+                if (cats.length() > 0) {
+                    val catId = cats.optJSONObject(0)?.optLong("id", 0L) ?: 0L
+                    if (catId > 0L) {
+                        val postsUrl = "${source.wpApiBase}/posts?categories=$catId&per_page=15&_embed"
+                        parseWpPostsJson(
+                            fetchTextAutoCharset(postsUrl, connectMs = 6_000, readMs = 8_000, cookie = source.cookie),
+                            source
+                        )
+                    } else emptyList()
+                } else emptyList()
+            }
+            catRes.onSuccess { list ->
+                if (list.isNotEmpty()) return list to null
+            }.onFailure { errors += it.message.orEmpty() }
+        }
+
         // 1. WordPress JSON API (cleanest metadata + featured image)
         for (wpUrl in source.wpApiUrls) {
-            val res = runCatching { fetchTextAutoCharset(wpUrl, connectMs = 6_000, readMs = 8_000) }
+            val res = runCatching { fetchTextAutoCharset(wpUrl, connectMs = 6_000, readMs = 8_000, cookie = source.cookie) }
             res.onSuccess { body ->
                 val list = parseWpPostsJson(body, source)
                 if (list.isNotEmpty()) return list to null
@@ -493,7 +545,7 @@ object AvNewsFetcher {
 
         // 2. RSS / Atom XML feed
         for (rssUrl in source.rssUrls) {
-            val res = runCatching { fetchTextAutoCharset(rssUrl, connectMs = 6_000, readMs = 8_000) }
+            val res = runCatching { fetchTextAutoCharset(rssUrl, connectMs = 6_000, readMs = 8_000, cookie = source.cookie, desktopUa = true) }
             res.onSuccess { body ->
                 if (body.contains("<rss", ignoreCase = true) || body.contains("<feed", ignoreCase = true) || body.contains("<item", ignoreCase = true)) {
                     val list = parseRssXml(body, source)
@@ -504,7 +556,7 @@ object AvNewsFetcher {
 
         // 3. Direct HTML list parsing
         for (htmlUrl in source.htmlUrls) {
-            val res = runCatching { fetchTextAutoCharset(htmlUrl, connectMs = 7_000, readMs = 10_000) }
+            val res = runCatching { fetchTextAutoCharset(htmlUrl, connectMs = 7_000, readMs = 10_000, cookie = source.cookie, desktopUa = true) }
             res.onSuccess { body ->
                 val list = parseHtmlList(body, htmlUrl, source)
                 if (list.isNotEmpty()) return list to null
@@ -691,18 +743,30 @@ object AvNewsFetcher {
         )
     }
 
-    private fun fetchTextAutoCharset(urlStr: String, connectMs: Int = 7_000, readMs: Int = 10_000): String {
+    private fun fetchTextAutoCharset(
+        urlStr: String,
+        connectMs: Int = 7_000,
+        readMs: Int = 10_000,
+        cookie: String = "",
+        desktopUa: Boolean = false
+    ): String {
+        val parsed = runCatching { URL(urlStr) }.getOrNull()
+        val referer = if (parsed != null) "${parsed.protocol}://${parsed.host}/" else ""
+        val ua = if (desktopUa) {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        } else {
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectMs
             readTimeout = readMs
             instanceFollowRedirects = true
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            )
+            setRequestProperty("User-Agent", ua)
             setRequestProperty("Accept", "application/json,application/rss+xml,application/xml,text/html,*/*;q=0.8")
             setRequestProperty("Accept-Language", "zh-TW,zh-CN;q=0.9,ja;q=0.8,en;q=0.7")
+            if (referer.isNotBlank()) setRequestProperty("Referer", referer)
+            if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
         }
         try {
             val code = conn.responseCode

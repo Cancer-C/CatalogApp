@@ -35,9 +35,11 @@ SOURCES = [
             "https://www.playno1.com/portal.php?mod=rss&catid=3",
         ],
         "htmlUrls": [
-            "https://www.playno1.com/portal.php?mod=list&catid=3",
             "http://www.playno1.com/portal.php?mod=list&catid=3",
+            "https://www.playno1.com/portal.php?mod=list&catid=3",
+            "http://www.playno1.com/",
         ],
+        "cookie": "playno1_age=1; isadult=1; over18=1; playno1=1; playno1_enter=1; r18=1",
     },
     {
         "id": "clickme",
@@ -46,14 +48,24 @@ SOURCES = [
         "wpApiUrls": [],
         "rssUrls": [
             "https://r18.clickme.net/rss",
-            "https://r18.clickme.net/feed",
+            "https://r18.clickme.net/c/r18/rss",
+            "https://clickme.net/c/r18/rss",
         ],
-        "htmlUrls": ["https://r18.clickme.net/"],
+        "htmlUrls": [
+            "https://r18.clickme.net/",
+            "https://r18.clickme.net/c/r18",
+            "https://r18.clickme.net/c/av",
+            "https://clickme.net/c/r18",
+            "https://clickme.net/r18",
+        ],
+        "cookie": "r18=1; over18=1; age_verified=1; is_r18=1",
     },
     {
         "id": "idolblog",
         "name": "Idol-Blog",
         "homeUrl": "https://m.idol-blog.com/category/av-actress",
+        "wpCategorySlug": "av-actress",
+        "wpApiBase": "https://m.idol-blog.com/wp-json/wp/v2",
         "wpApiUrls": ["https://m.idol-blog.com/wp-json/wp/v2/posts?per_page=15&_embed"],
         "rssUrls": [
             "https://m.idol-blog.com/category/av-actress/feed/",
@@ -92,21 +104,28 @@ MONTHS = {
 }
 
 
-def fetch_text(url: str, timeout: int = 15) -> str:
+def fetch_text(url: str, timeout: int = 15, cookie: str = "", desktop_ua: bool = False) -> str:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            ),
-            "Accept": "application/json,application/rss+xml,application/xml,text/html,*/*;q=0.8",
-            "Accept-Language": "zh-TW,zh-CN;q=0.9,ja;q=0.8,en;q=0.7",
-        },
+    ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        if desktop_ua
+        else "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     )
+    parsed = urllib.parse.urlparse(url)
+    referer = f"{parsed.scheme}://{parsed.netloc}/"
+    headers = {
+        "User-Agent": ua,
+        "Accept": "application/json,application/rss+xml,application/xml,text/html,*/*;q=0.8",
+        "Accept-Language": "zh-TW,zh-CN;q=0.9,ja;q=0.8,en;q=0.7",
+        "Referer": referer,
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
         raw = resp.read()
         ct = resp.headers.get("Content-Type", "")
@@ -162,7 +181,7 @@ def is_valid_image(url: str) -> bool:
 
 def first_image_from_soup(node, base_url: str) -> str:
     for img in node.select("img"):
-        for attr in ("data-src", "data-original", "data-lazy-src", "data-actualsrc", "src"):
+        for attr in ("data-src", "data-original", "data-lazy-src", "data-actualsrc", "file", "src"):
             val = (img.get(attr) or "").strip()
             if not val:
                 continue
@@ -184,14 +203,41 @@ def is_article_url(url: str, source: dict) -> bool:
         return False
     src_host = urllib.parse.urlparse(source["homeUrl"]).netloc.lower().removeprefix("www.").removeprefix("m.")
     lnk_host = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.").removeprefix("m.")
-    if src_host and lnk_host != src_host and not lnk_host.endswith("." + src_host):
+    # Allow clickme.net <-> r18.clickme.net
+    base_domain = ".".join(src_host.split(".")[-2:])
+    if base_domain and not (lnk_host == base_domain or lnk_host.endswith("." + base_domain)):
         return False
     if source["id"] == "playno1":
-        return "article-" in low or "mod=view" in low
+        return any(k in low for k in ("article-", "mod=view", "thread-", "viewthread"))
     if source["id"] == "clickme":
         return any(k in low for k in ("/r/", "/c/", "/article")) or bool(re.search(r"/\d{4,}", low))
     path = urllib.parse.urlparse(url).path.strip("/")
     return bool(path) and not path.startswith("category/")
+
+
+def extract_wp_cover(item: dict, content_raw: str, link: str) -> str:
+    # 1. _embedded featuredmedia
+    embedded = item.get("_embedded") or {}
+    media = embedded.get("wp:featuredmedia") or []
+    if isinstance(media, list) and media and isinstance(media[0], dict):
+        u = str(media[0].get("source_url") or "").strip()
+        if is_valid_image(u):
+            return u
+    # 2. jetpack / yoast / common theme fields
+    for k in ("jetpack_featured_media_url", "featured_image_url", "fimg_url"):
+        u = str(item.get(k) or "").strip()
+        if is_valid_image(u):
+            return u
+    yoast = item.get("yoast_head_json") or {}
+    og_imgs = yoast.get("og_image") or []
+    if isinstance(og_imgs, list) and og_imgs and isinstance(og_imgs[0], dict):
+        u = str(og_imgs[0].get("url") or "").strip()
+        if is_valid_image(u):
+            return u
+    # 3. First <img> in rendered HTML content
+    if content_raw:
+        return first_image_from_soup(BeautifulSoup(content_raw, "html.parser"), link)
+    return ""
 
 
 def parse_wp_api(raw: str, source: dict) -> list[dict]:
@@ -209,13 +255,7 @@ def parse_wp_api(raw: str, source: dict) -> list[dict]:
         excerpt_raw = (item.get("excerpt") or {}).get("rendered", "")
         content_raw = (item.get("content") or {}).get("rendered", "")
         summary = clean_text(excerpt_raw or content_raw)[:180]
-        cover = ""
-        embedded = item.get("_embedded") or {}
-        media = embedded.get("wp:featuredmedia") or []
-        if isinstance(media, list) and media and isinstance(media[0], dict):
-            cover = str(media[0].get("source_url") or "").strip()
-        if not is_valid_image(cover) and content_raw:
-            cover = first_image_from_soup(BeautifulSoup(content_raw, "html.parser"), link)
+        cover = extract_wp_cover(item, content_raw, link)
         date = normalize_date(str(item.get("date") or ""))
         out.append({
             "id": f"{source['id']}_{item.get('id', abs(hash(link)))}",
@@ -224,7 +264,7 @@ def parse_wp_api(raw: str, source: dict) -> list[dict]:
             "title": title,
             "summary": summary,
             "url": link,
-            "coverUrl": cover if is_valid_image(cover) else "",
+            "coverUrl": cover,
             "publishedAt": date,
             "codes": extract_codes(f"{title} {summary}"),
         })
@@ -284,9 +324,17 @@ def parse_rss(raw: str, source: dict) -> list[dict]:
 def parse_html(raw: str, base_url: str, source: dict) -> list[dict]:
     soup = BeautifulSoup(raw, "html.parser")
     if source["id"] == "playno1":
-        selectors = [".xld dl", ".bm_c .bbda", "dl.bbda", ".portal_list li", "article"]
+        selectors = [
+            ".fire_float",
+            ".fire_all",
+            ".xld dl",
+            ".bm_c .bbda",
+            "dl.bbda",
+            ".portal_list li",
+            "article",
+        ]
     elif source["id"] == "clickme":
-        selectors = ["article", ".article-item", ".list-item", ".post-item", ".card", "div.item"]
+        selectors = ["article", ".article-item", ".list-item", ".post-item", ".card", "div.item", "li.item"]
     else:
         selectors = ["article", ".post", ".entry", ".article-item", ".post-item", ".list-item", ".news-item"]
 
@@ -301,7 +349,7 @@ def parse_html(raw: str, base_url: str, source: dict) -> list[dict]:
     seen = set()
     for box in containers:
         anchor = box.select_one(
-            "dt.xs2 a[href], h2 a[href], h3 a[href], .entry-title a[href], "
+            "h3 a[href], h2 a[href], dt.xs2 a[href], .entry-title a[href], "
             ".post-title a[href], .title a[href], a[href*='article-'], a[href*='mod=view'], a[href]"
         )
         if not anchor:
@@ -314,7 +362,7 @@ def parse_html(raw: str, base_url: str, source: dict) -> list[dict]:
         title = clean_text(anchor.get("title") or anchor.get_text(" ", strip=True))
         if len(title) < 4:
             continue
-        sum_el = box.select_one("dd.xs2, .entry-summary, .excerpt, .summary, .desc, p")
+        sum_el = box.select_one("dd.xs2, .fire_p, .entry-summary, .excerpt, .summary, .desc, p")
         summary = clean_text(sum_el.get_text(" ", strip=True))[:180] if sum_el else ""
         if summary == title:
             summary = ""
@@ -368,18 +416,36 @@ def parse_html(raw: str, base_url: str, source: dict) -> list[dict]:
 
 
 def fetch_source(source: dict) -> tuple[list[dict], str]:
-    for u in source["wpApiUrls"]:
+    cookie = source.get("cookie", "")
+
+    # 0. Category-filtered WordPress REST API if wpCategorySlug is specified
+    if source.get("wpCategorySlug") and source.get("wpApiBase"):
         try:
-            raw = fetch_text(u)
+            cat_url = f"{source['wpApiBase']}/categories?slug={urllib.parse.quote(source['wpCategorySlug'])}"
+            cats = json.loads(fetch_text(cat_url))
+            if isinstance(cats, list) and cats and isinstance(cats[0], dict) and cats[0].get("id"):
+                cat_id = cats[0]["id"]
+                posts_url = f"{source['wpApiBase']}/posts?categories={cat_id}&per_page=15&_embed"
+                items = parse_wp_api(fetch_text(posts_url), source)
+                if items:
+                    return items, f"wp-cat-api ({len(items)})"
+        except Exception as exc:
+            print(f"[WARN] {source['id']} wp-cat-api failed: {exc}")
+
+    # 1. Standard WP REST API
+    for u in source.get("wpApiUrls", []):
+        try:
+            raw = fetch_text(u, cookie=cookie)
             items = parse_wp_api(raw, source)
             if items:
                 return items, f"wp-api ({len(items)})"
         except Exception as exc:
             print(f"[WARN] {source['id']} wp-api {u} failed: {exc}")
 
-    for u in source["rssUrls"]:
+    # 2. RSS / Atom feeds
+    for u in source.get("rssUrls", []):
         try:
-            raw = fetch_text(u)
+            raw = fetch_text(u, cookie=cookie, desktop_ua=True)
             if "<rss" in raw.lower() or "<feed" in raw.lower() or "<item" in raw.lower():
                 items = parse_rss(raw, source)
                 if items:
@@ -387,12 +453,17 @@ def fetch_source(source: dict) -> tuple[list[dict], str]:
         except Exception as exc:
             print(f"[WARN] {source['id']} rss {u} failed: {exc}")
 
-    for u in source["htmlUrls"]:
+    # 3. HTML pages (try desktop UA for forums/portals)
+    for u in source.get("htmlUrls", []):
         try:
-            raw = fetch_text(u)
+            raw = fetch_text(u, cookie=cookie, desktop_ua=True)
             items = parse_html(raw, u, source)
             if items:
                 return items, f"html ({len(items)})"
+            soup = BeautifulSoup(raw, "html.parser")
+            page_title = soup.title.get_text(strip=True) if soup.title else ""
+            sample_links = [a.get("href") for a in soup.select("a[href]")[:8]]
+            print(f"[DIAG] {source['id']} {u} returned 0 items; len={len(raw)}, title={page_title!r}, sample_links={sample_links}")
         except Exception as exc:
             print(f"[WARN] {source['id']} html {u} failed: {exc}")
 
