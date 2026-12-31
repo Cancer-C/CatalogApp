@@ -453,18 +453,41 @@ fun MagnetSearchDialog(
         }
     }
 
+    val isVideoFullscreen = fullscreenView != null
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            if (isVideoFullscreen) exitVideoFullscreen() else onDismiss()
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.90f),
-            shape = RoundedCornerShape(14.dp),
-            color = ToolBg
+                .fillMaxSize()
+                .background(if (isVideoFullscreen) Color.Black else Color(0x66000000)),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            modifier = if (isVideoFullscreen) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .fillMaxWidth(0.96f)
+                    .fillMaxHeight(0.90f)
+            },
+            shape = RoundedCornerShape(if (isVideoFullscreen) 0.dp else 14.dp),
+            color = if (isVideoFullscreen) Color.Black else ToolBg
+        ) {
+            Column(
+                modifier = if (isVideoFullscreen) {
+                    Modifier.size(0.dp)
+                } else {
+                    Modifier.fillMaxSize().padding(12.dp)
+                },
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1005,23 +1028,15 @@ fun MagnetSearchDialog(
                 }
             }
         }
-    }
 
-    val activeFullscreenView = fullscreenView
-    if (activeFullscreenView != null) {
-        DisposableEffect(activeFullscreenView) {
-            onDispose {
-                setSystemBarsHidden(false)
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val activeFullscreenView = fullscreenView
+        if (activeFullscreenView != null) {
+            DisposableEffect(activeFullscreenView) {
+                onDispose {
+                    setSystemBarsHidden(false)
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
-        }
-        Dialog(
-            onDismissRequest = { exitVideoFullscreen() },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1044,6 +1059,7 @@ fun MagnetSearchDialog(
                     }
                 )
             }
+        }
         }
     }
 }
