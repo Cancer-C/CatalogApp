@@ -36,7 +36,7 @@ object JavBusFetcher {
         }
     }
 
-    private fun proxifyCoverUrl(coverUrl: String, baseUrl: String): String {
+    fun proxifyCoverUrl(coverUrl: String, baseUrl: String): String {
         if (coverUrl.isBlank()) return ""
         val parsed = runCatching { URL(coverUrl) }.getOrNull() ?: return coverUrl
         if (parsed.path == "/img" && proxyHosts.contains(parsed.host.lowercase())) {

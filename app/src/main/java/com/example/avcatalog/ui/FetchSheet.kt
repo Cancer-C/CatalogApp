@@ -27,6 +27,8 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
+import java.net.URLDecoder
+import java.net.URLEncoder
 import kotlinx.coroutines.launch
 
 private val SheetBg = Color(0xFFFFFFFF)
@@ -51,6 +53,21 @@ private data class LocalHit(
     val targetUrl: String,
     val imageUrl: String
 )
+
+private fun normalizeDisplayImageUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val marker = "/img?u="
+    val lastIdx = trimmed.lastIndexOf(marker)
+    if (lastIdx != -1) {
+        val inner = trimmed.substring(lastIdx + marker.length).substringBefore("&")
+        val decoded = runCatching { URLDecoder.decode(inner, "UTF-8") }.getOrDefault(inner)
+        if (decoded.startsWith("http")) {
+            return "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/img?u=${URLEncoder.encode(decoded, "UTF-8")}"
+        }
+    }
+    return trimmed
+}
 
 @Composable
 fun FetchStarDialog(
@@ -256,7 +273,7 @@ fun FetchStarDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AsyncImage(
-                                        model = hit.imageUrl.ifBlank { null },
+                                        model = normalizeDisplayImageUrl(hit.imageUrl),
                                         contentDescription = hit.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(SheetSurface)
@@ -298,7 +315,7 @@ fun FetchStarDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(
-                                            model = item.avatarUrl.ifBlank { null },
+                                            model = normalizeDisplayImageUrl(item.avatarUrl),
                                             contentDescription = item.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(SheetSurface)

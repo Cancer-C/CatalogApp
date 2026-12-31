@@ -271,9 +271,6 @@ class OnlineSearchClient(private val context: Context) {
         cachePrefs.edit().putString("q_${query.trim().lowercase()}", arr.toString()).apply()
     }
 
-    /**
-     * 后台一键检索并解析番号 + 封面（自动简繁双搜）
-     */
     suspend fun quickSearchAndFetch(
         query: String,
         config: SearchTemplateConfig = loadTemplate()
@@ -490,7 +487,12 @@ class OnlineSearchClient(private val context: Context) {
                 val item = array.optJSONObject(i) ?: continue
                 val name = item.firstNonBlank(config.titleKey, "name", "title", "actress", "code")
                 val url = item.firstNonBlank(config.urlKey, "url", "profileUrl", "detailUrl", "link", "href")
-                val avatar = item.firstNonBlank(config.avatarKey, "avatar", "coverUrl", "cover", "image")
+                val avatarRaw = item.firstNonBlank(config.avatarKey, "avatar", "coverUrl", "cover", "image")
+                val avatar = if (avatarRaw.isNotBlank() && !avatarRaw.endsWith(".svg")) {
+                    JavBusFetcher.proxifyCoverUrl(avatarRaw, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
+                } else {
+                    ""
+                }
                 if (name.isBlank() && url.isBlank()) continue
                 if (url.isNotBlank() && !seen.add(url)) continue
                 add(ActressCandidate(name = name.ifBlank { url }, profileUrl = url, avatarUrl = avatar))
@@ -506,7 +508,12 @@ class OnlineSearchClient(private val context: Context) {
                 val fullUrl = a.absUrl("href").trim()
                 if (fullUrl.isBlank() || fullUrl == sourceUrl || !seen.add(fullUrl)) continue
                 val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
-                val avatar = img?.absUrl("data-src").orEmpty().ifBlank { img?.absUrl("src").orEmpty() }
+                val rawAvatar = img?.absUrl("data-src").orEmpty().ifBlank { img?.absUrl("src").orEmpty() }
+                val avatar = if (rawAvatar.isNotBlank() && !rawAvatar.endsWith(".svg")) {
+                    JavBusFetcher.proxifyCoverUrl(rawAvatar, sourceUrl)
+                } else {
+                    ""
+                }
                 val label = (img?.attr("alt").orEmpty().ifBlank { a.text() })
                     .replace(Regex("\\s+"), " ")
                     .trim()
