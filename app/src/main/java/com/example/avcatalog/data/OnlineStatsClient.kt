@@ -2,532 +2,239 @@ package com.example.avcatalog.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class SearchTemplateConfig(
-    val endpointTemplate: String = DEFAULT_SEARCH_TEMPLATE,
-    val mirrorTemplates: List<String> = DEFAULT_MIRRORS,
-    val headersJson: String = "",
-    val titleKey: String = "title",
-    val urlKey: String = "url",
-    val avatarKey: String = "avatar"
-) {
-    companion object {
-        const val CUSTOM_DOMAIN_ORIGIN = "https://av.xuchen520.vip"
-        const val WORKER_FALLBACK_ORIGIN = "https://plain-shadow-1cd0.bican1314.workers.dev"
-
-        const val DEFAULT_SEARCH_TEMPLATE = "$CUSTOM_DOMAIN_ORIGIN/search/{query}"
-        val DEFAULT_MIRRORS = listOf(
-            "$CUSTOM_DOMAIN_ORIGIN/search/{query}",
-            "$CUSTOM_DOMAIN_ORIGIN/searchstar/{query}",
-            "$CUSTOM_DOMAIN_ORIGIN/uncensored/search/{query}",
-            "$WORKER_FALLBACK_ORIGIN/search/{query}"
-        )
-    }
-}
-
-data class ActressCandidate(
-    val name: String,
-    val profileUrl: String,
-    val avatarUrl: String = ""
-)
-
-data class StatsPayload(
-    val updatedAt: String = "",
-    val actressTotal: Int = 0,
-    val amateurTotal: Int = 0,
-    val codeTotal: Int = 0,
+data class SearchBundle(
     val actresses: List<ActressEntity> = emptyList(),
-    val codes: List<VideoCodeEntity> = emptyList()
+    val codes: List<VideoCodeEntity> = emptyList(),
+    val errors: List<String> = emptyList()
 )
-
-data class RankingsPayload(
-    val updatedAt: String = "",
-    val boards: Map<String, List<VideoCodeEntity>> = emptyMap()
-)
-
-object OnlineStatsClient {
-    suspend fun fetchStats(url: String): StatsPayload = withContext(Dispatchers.IO) {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 10_000
-            setRequestProperty("Accept", "application/json")
-        }
-        val code = conn.responseCode
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()
-            ?.use { it.readText() }
-            .orEmpty()
-        conn.disconnect()
-        require(code in 200..299) { "同步接口返回 HTTP $code" }
-
-        val root = JSONObject(body)
-        val actresses = mutableListOf<ActressEntity>()
-        root.optJSONArray("actresses")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name", "").trim()
-                if (name.isEmpty()) continue
-                actresses += ActressEntity(
-                    name = name,
-                    isAmateur = obj.optBoolean("isAmateur", false),
-                    tags = obj.optString("tags", ""),
-                    sourceSite = obj.optString("sourceSite", url),
-                    avatarUrl = obj.optString("avatarUrl", obj.optString("avatar", "")),
-                    notes = obj.optString("notes", "")
-                )
-            }
-        }
-
-        val codes = mutableListOf<VideoCodeEntity>()
-        root.optJSONArray("codes")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val codeStr = obj.optString("code", "").trim()
-                if (codeStr.isEmpty()) continue
-                codes += VideoCodeEntity(
-                    code = codeStr,
-                    actressName = obj.optString("actressName", ""),
-                    category = obj.optString("category", ""),
-                    title = obj.optString("title", ""),
-                    coverUrl = obj.optString("coverUrl", obj.optString("cover", "")),
-                    detailUrl = obj.optString("detailUrl", obj.optString("url", "")),
-                    sourceSite = obj.optString("sourceSite", url)
-                )
-            }
-        }
-
-        StatsPayload(
-            updatedAt = root.optString("updatedAt", ""),
-            actressTotal = root.optInt("actressTotal", actresses.size),
-            amateurTotal = root.optInt("amateurTotal", actresses.count { it.isAmateur }),
-            codeTotal = root.optInt("codeTotal", codes.size),
-            actresses = actresses,
-            codes = codes
-        )
-    }
-
-    suspend fun fetchRankings(url: String): RankingsPayload = withContext(Dispatchers.IO) {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 10_000
-            setRequestProperty("Accept", "application/json")
-        }
-        val code = conn.responseCode
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()
-            ?.use { it.readText() }
-            .orEmpty()
-        conn.disconnect()
-        require(code in 200..299) { "榜单接口返回 HTTP $code" }
-
-        val root = JSONObject(body)
-        val boardsObj = root.optJSONObject("boards") ?: JSONObject()
-        val result = linkedMapOf<String, List<VideoCodeEntity>>()
-
-        val keys = boardsObj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val arr = boardsObj.optJSONArray(key) ?: continue
-            val list = mutableListOf<VideoCodeEntity>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val codeStr = obj.optString("code", "").trim()
-                if (codeStr.isEmpty()) continue
-                list += VideoCodeEntity(
-                    code = codeStr,
-                    actressName = obj.optString("actressName", ""),
-                    category = obj.optString("category", key.substringBefore("|")),
-                    title = obj.optString("title", ""),
-                    coverUrl = obj.optString("coverUrl", obj.optString("cover", "")),
-                    detailUrl = obj.optString("detailUrl", obj.optString("url", "")),
-                    sourceSite = obj.optString("sourceSite", url)
-                )
-            }
-            result[key] = list
-        }
-
-        RankingsPayload(
-            updatedAt = root.optString("updatedAt", ""),
-            boards = result
-        )
-    }
-}
 
 class OnlineSearchClient(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("search_template_prefs", Context.MODE_PRIVATE)
-    private val cachePrefs = context.getSharedPreferences("search_cache_prefs", Context.MODE_PRIVATE)
-
-    private val simpToTradMap = mapOf(
-        '桥' to '橋', '泽' to '澤', '亚' to '亞', '纱' to '紗', '樱' to '櫻',
-        '爱' to '愛', '梦' to '夢', '铃' to '鈴', '枫' to '楓', '优' to '優',
-        '绫' to '綾', '丽' to '麗', '华' to '華', '结' to '結', '绘' to '繪',
-        '凛' to '凜', '叶' to '葉', '实' to '實', '遥' to '遙', '苍' to '蒼',
-        '兰' to '蘭', '莲' to '蓮', '阳' to '陽', '圣' to '聖', '东' to '東',
-        '条' to '條', '长' to '長', '濑' to '瀨', '咏' to '詠', '绮' to '綺',
-        '罗' to '羅', '凉' to '涼', '岛' to '島', '斋' to '齋', '宫' to '宮',
-        '绪' to '緒', '穗' to '穗', '玲' to '玲', '雏' to '雛', '凪' to '凪',
-        '滨' to '濱', '边' to '邊', '园' to '園', '咲' to '咲', '广' to '廣',
-        '冈' to '岡', '川' to '川', '筱' to '篠', '篠' to '篠', '冢' to '塚',
-        '户' to '戶', '桃' to '桃', '诗' to '詩', '织' to '織', '弥' to '彌',
-        '鹤' to '鶴', '鸟' to '鳥', '马' to '馬', '龙' to '龍', '凤' to '鳳',
-        '飞' to '飛', '云' to '雲', '风' to '風', '雪' to '雪', '晴' to '晴',
-        '蓝' to '藍', '红' to '紅', '绿' to '綠', '黑' to '黑', '白' to '白',
-        '浅' to '淺', '深' to '深', '高' to '高', '远' to '遠', '近' to '近',
-        '新' to '新'
+    private val primaryOrigin = "https://av.xuchen520.vip"
+    private val backupEndpoints = listOf(
+        "https://plain-shadow-1cd0.bican1314.workers.dev/search?q=",
+        "https://cancer-c.github.io/CatalogApp/stats.json"
     )
 
-    private fun toTraditionalVariants(query: String): List<String> {
-        val converted = buildString {
-            for (ch in query) append(simpToTradMap[ch] ?: ch)
+    private val categoryAliases = mapOf(
+        "中字" to listOf("字幕", "中字", "chinese"),
+        "字幕" to listOf("字幕", "中字", "chinese"),
+        "中文字幕" to listOf("字幕", "中字", "chinese"),
+        "无码" to listOf("无码", "uncensored", "heyzo", "smbd", "smd", "cwp", "skyhd"),
+        "步兵" to listOf("无码", "uncensored", "heyzo", "smbd", "smd"),
+        "有码" to listOf("有码", "字幕", "vr"),
+        "骑兵" to listOf("有码", "字幕", "vr"),
+        "巨乳" to listOf("巨乳", "爆乳", "超乳"),
+        "大奶" to listOf("巨乳", "爆乳", "超乳"),
+        "爆乳" to listOf("巨乳", "爆乳", "超乳")
+    )
+
+    suspend fun searchAll(query: String): SearchBundle = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext SearchBundle()
+
+        val qLower = q.lowercase()
+        val expandedTerms = buildSet {
+            add(qLower)
+            categoryAliases[q]?.forEach { add(it.lowercase()) }
+            categoryAliases[qLower]?.forEach { add(it.lowercase()) }
         }
-        return listOf(converted, query).distinct()
-    }
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val isCode = Regex("^[A-Za-z]{2,6}-?\\d{2,5}$").matches(q)
+        val compactCode = q.uppercase().replace("-", "")
 
-    private fun sanitizeTemplate(tpl: String): String {
-        return tpl.trim()
-            .replace("&type=&parent=ce", "")
-            .replace("&type=&parent=uc", "")
-            .replace("https://www.javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
-            .replace("http://www.javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
-            .replace("https://javbus.com", SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
-    }
+        val collectedCodes = linkedMapOf<String, VideoCodeEntity>()
+        val collectedActresses = linkedMapOf<String, ActressEntity>()
+        val errors = mutableListOf<String>()
 
-    fun loadTemplate(): SearchTemplateConfig {
-        val saved = sanitizeTemplate(prefs.getString("endpoint_template", "").orEmpty())
-        val mirrorsRaw = prefs.getString("mirror_templates", "").orEmpty().trim()
-        val mirrors = if (mirrorsRaw.isBlank()) {
-            SearchTemplateConfig.DEFAULT_MIRRORS
+        val primaryUrls = if (isCode) {
+            listOf(
+                "$primaryOrigin/$q",
+                "$primaryOrigin/$compactCode",
+                "$primaryOrigin/search/$encoded"
+            )
         } else {
-            mirrorsRaw.lines().map { sanitizeTemplate(it) }.filter { it.isNotEmpty() }.distinct()
+            listOf(
+                "$primaryOrigin/search/$encoded",
+                "$primaryOrigin/star/$encoded",
+                "$primaryOrigin/uncensored/search/$encoded"
+            )
         }
-        return SearchTemplateConfig(
-            endpointTemplate = saved.ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE },
-            mirrorTemplates = mirrors.ifEmpty { SearchTemplateConfig.DEFAULT_MIRRORS },
-            headersJson = prefs.getString("headers_json", "").orEmpty(),
-            titleKey = prefs.getString("title_key", "title").orEmpty().ifBlank { "title" },
-            urlKey = prefs.getString("url_key", "url").orEmpty().ifBlank { "url" },
-            avatarKey = prefs.getString("avatar_key", "avatar").orEmpty().ifBlank { "avatar" }
+
+        for (url in primaryUrls) {
+            val res = fetchText(url)
+            res.fold(
+                onSuccess = { body ->
+                    parseHtmlFallback(body, q, url, collectedCodes, collectedActresses)
+                },
+                onFailure = { err ->
+                    errors += "主源(${url.removePrefix("https://").take(32)}): ${err.message}"
+                }
+            )
+            if (collectedCodes.isNotEmpty()) break
+        }
+
+        if (collectedCodes.isEmpty()) {
+            for (base in backupEndpoints) {
+                val target = if (base.endsWith("stats.json")) base else "$base$encoded"
+                val res = fetchText(target)
+                res.fold(
+                    onSuccess = { body ->
+                        val trimmed = body.trimStart()
+                        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                            parseJsonFallback(
+                                raw = body,
+                                terms = expandedTerms,
+                                compactCode = compactCode,
+                                outCodes = collectedCodes,
+                                outActresses = collectedActresses
+                            )
+                        } else {
+                            parseHtmlFallback(body, q, target, collectedCodes, collectedActresses)
+                        }
+                    },
+                    onFailure = { err ->
+                        errors += "备用(${base.removePrefix("https://").take(26)}): ${err.message}"
+                    }
+                )
+                if (collectedCodes.isNotEmpty() || collectedActresses.isNotEmpty()) break
+            }
+        }
+
+        SearchBundle(
+            actresses = collectedActresses.values.toList(),
+            codes = collectedCodes.values.toList(),
+            errors = errors
         )
     }
 
-    fun saveTemplate(config: SearchTemplateConfig) {
-        val normalized = sanitizeTemplate(config.endpointTemplate).ifBlank { SearchTemplateConfig.DEFAULT_SEARCH_TEMPLATE }
-        val cleanMirrors = config.mirrorTemplates.map { sanitizeTemplate(it) }.filter { it.isNotEmpty() }.distinct()
-        prefs.edit()
-            .putString("endpoint_template", normalized)
-            .putString("mirror_templates", cleanMirrors.joinToString("\n"))
-            .putString("headers_json", config.headersJson.trim())
-            .putString("title_key", config.titleKey.trim().ifBlank { "title" })
-            .putString("url_key", config.urlKey.trim().ifBlank { "url" })
-            .putString("avatar_key", config.avatarKey.trim().ifBlank { "avatar" })
-            .apply()
-    }
+    private fun parseJsonFallback(
+        raw: String,
+        terms: Set<String>,
+        compactCode: String,
+        outCodes: LinkedHashMap<String, VideoCodeEntity>,
+        outActresses: LinkedHashMap<String, ActressEntity>
+    ) {
+        val root = runCatching { JSONObject(raw) }.getOrNull()
+        val codeArr: JSONArray? = root?.optJSONArray("codes")
+            ?: root?.optJSONArray("items")
+            ?: runCatching { JSONArray(raw) }.getOrNull()
 
-    fun getCachedCandidates(query: String): List<ActressCandidate> {
-        val raw = cachePrefs.getString("q_${query.trim().lowercase()}", "").orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    add(
-                        ActressCandidate(
-                            name = obj.optString("name"),
-                            profileUrl = obj.optString("url"),
-                            avatarUrl = obj.optString("avatar")
-                        )
+        if (codeArr != null) {
+            for (i in 0 until codeArr.length()) {
+                val obj = codeArr.optJSONObject(i) ?: continue
+                val code = obj.optString("code").trim().uppercase()
+                val title = obj.optString("title").trim()
+                val actress = obj.optString("actressName").trim()
+                val category = obj.optString("category").trim()
+                val hay = "$code $title $actress $category".lowercase()
+                val matched = terms.any { hay.contains(it) } ||
+                    (compactCode.isNotEmpty() && code.replace("-", "").contains(compactCode))
+                if (matched && code.isNotBlank()) {
+                    outCodes[code] = VideoCodeEntity(
+                        code = code,
+                        title = title.ifBlank { code },
+                        actressName = actress,
+                        category = category,
+                        coverUrl = obj.optString("coverUrl"),
+                        detailUrl = obj.optString("detailUrl"),
+                        sourceSite = obj.optString("sourceSite", "stats-fallback")
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        }
+
+        val actArr = root?.optJSONArray("actresses") ?: return
+        for (i in 0 until actArr.length()) {
+            val obj = actArr.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            val tags = obj.optString("tags").trim()
+            val notes = obj.optString("notes").trim()
+            val hay = "$name $tags $notes".lowercase()
+            if (name.isNotBlank() && terms.any { hay.contains(it) }) {
+                outActresses[name] = ActressEntity(
+                    id = obj.optInt("id", 0),
+                    name = name,
+                    tags = tags,
+                    notes = notes,
+                    avatarUrl = obj.optString("avatarUrl"),
+                    sourceSite = obj.optString("sourceSite", "stats-fallback"),
+                    isAmateur = obj.optBoolean("isAmateur", false)
+                )
+            }
+        }
     }
 
-    private fun saveCachedCandidates(query: String, list: List<ActressCandidate>) {
-        if (list.isEmpty()) return
-        val arr = JSONArray()
-        list.take(30).forEach { item ->
-            arr.put(
-                JSONObject()
-                    .put("name", item.name)
-                    .put("url", item.profileUrl)
-                    .put("avatar", item.avatarUrl)
+    private fun parseHtmlFallback(
+        html: String,
+        q: String,
+        sourceUrl: String,
+        outCodes: LinkedHashMap<String, VideoCodeEntity>,
+        outActresses: LinkedHashMap<String, ActressEntity>
+    ) {
+        if (html.contains("404 Not Found", ignoreCase = true) && !html.contains("<title>", ignoreCase = true)) {
+            return
+        }
+        val regex = Regex("\\b([A-Z]{2,6}-\\d{2,5})\\b")
+        val matches = regex.findAll(html.uppercase())
+            .map { it.groupValues[1] }
+            .distinct()
+            .take(30)
+            .toList()
+
+        for (code in matches) {
+            outCodes.putIfAbsent(
+                code,
+                VideoCodeEntity(
+                    code = code,
+                    title = "$q · $code",
+                    actressName = q,
+                    category = "",
+                    coverUrl = "",
+                    detailUrl = sourceUrl,
+                    sourceSite = sourceUrl
+                )
             )
         }
-        cachePrefs.edit().putString("q_${query.trim().lowercase()}", arr.toString()).apply()
-    }
 
-    suspend fun quickSearchAndFetch(
-        query: String,
-        config: SearchTemplateConfig = loadTemplate()
-    ): Result<FetchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmed = query.trim()
-            require(trimmed.isNotEmpty()) { "请输入女优或番号" }
-
-            val templates = buildList {
-                val primary = sanitizeTemplate(config.endpointTemplate)
-                if (primary.isNotBlank()) add(primary)
-                addAll(config.mirrorTemplates.map { sanitizeTemplate(it) })
-                addAll(SearchTemplateConfig.DEFAULT_MIRRORS)
-            }.distinct().filter { it.contains("{query}") }
-
-            val variants = toTraditionalVariants(trimmed)
-            val cookie = extractCookieFromHeaders(config.headersJson)
-            val errors = mutableListOf<String>()
-            val merged = linkedMapOf<String, VideoCodeEntity>()
-
-            for (variant in variants) {
-                if (merged.isNotEmpty()) break
-                val encoded = URLEncoder.encode(variant, "UTF-8")
-                coroutineScope {
-                    val jobs = templates.map { tpl ->
-                        async {
-                            val targetUrl = tpl.replace("{query}", encoded)
-                            tpl to runCatching {
-                                val html = JavBusFetcher.fetchHtml(targetUrl, cookie, connectMs = 8_000, readMs = 12_000)
-                                checkRateLimited(html)
-                                val directMovies = JavBusFetcher.parseMoviesFromHtml(html, targetUrl, trimmed)
-                                if (directMovies.isNotEmpty()) {
-                                    directMovies
-                                } else {
-                                    val starUrl = JavBusFetcher.extractFirstStarUrl(html, targetUrl)
-                                    if (starUrl.isNotBlank()) {
-                                        val starHtml = JavBusFetcher.fetchHtml(starUrl, cookie, connectMs = 8_000, readMs = 12_000)
-                                        checkRateLimited(starHtml)
-                                        JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, trimmed)
-                                    } else {
-                                        emptyList()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    val results = withTimeoutOrNull(18_000) { jobs.awaitAll() }.orEmpty()
-                    jobs.forEach { if (it.isActive) it.cancel() }
-
-                    for ((tpl, res) in results) {
-                        res.onSuccess { list ->
-                            list.forEach { item ->
-                                if (!merged.containsKey(item.code)) {
-                                    merged[item.code] = item
-                                }
-                            }
-                        }.onFailure { err ->
-                            errors += "${URL(tplHostSafe(tpl)).host}: ${err.message}"
-                        }
-                    }
-                }
-            }
-
-            if (merged.isEmpty()) {
-                val reason = errors.distinct().take(2).joinToString(" | ").ifBlank { "未匹配到记录，可尝试输入繁体/日文名或番号" }
-                error("未抓到「$trimmed」的相关番号（$reason）")
-            }
-
-            val codeList = merged.values.toList()
-            val pipeQuery = codeList
-                .flatMap { listOf(it.code, it.code.replace("-", "")) }
-                .distinct()
-                .joinToString("|")
-
-            FetchResult(
-                actressName = trimmed,
-                codes = codeList,
-                searchQueryPipe = pipeQuery
+        if (matches.isNotEmpty() && q.isNotBlank()) {
+            outActresses.putIfAbsent(
+                q,
+                ActressEntity(
+                    name = q,
+                    tags = "",
+                    notes = "检索自动收录",
+                    avatarUrl = "",
+                    sourceSite = sourceUrl,
+                    isAmateur = false
+                )
             )
         }
     }
 
-    suspend fun searchActress(
-        query: String,
-        config: SearchTemplateConfig = loadTemplate()
-    ): Result<List<ActressCandidate>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmedQuery = query.trim()
-            require(trimmedQuery.isNotEmpty()) { "请输入检索词" }
-
-            val templates = buildList {
-                val primary = sanitizeTemplate(config.endpointTemplate)
-                if (primary.isNotBlank()) add(primary)
-                addAll(config.mirrorTemplates.map { sanitizeTemplate(it) })
-            }.distinct().filter { it.contains("{query}") }
-
-            require(templates.isNotEmpty()) { "搜索地址必须包含 {query} 占位符" }
-
-            val searchWord = toTraditionalVariants(trimmedQuery).first()
-            val encoded = URLEncoder.encode(searchWord, "UTF-8")
-            val errors = mutableListOf<String>()
-
-            val winner = coroutineScope {
-                val jobs = templates.map { tpl ->
-                    async {
-                        val targetUrl = tpl.replace("{query}", encoded)
-                        tpl to runCatching { requestCandidates(targetUrl, searchWord, config) }
-                    }
-                }
-                val results = withTimeoutOrNull(14_000) { jobs.awaitAll() }.orEmpty()
-                jobs.forEach { if (it.isActive) it.cancel() }
-
-                var best: List<ActressCandidate>? = null
-                for ((tpl, res) in results) {
-                    res.onSuccess { list ->
-                        if (list.isNotEmpty() && best == null) best = list
-                    }.onFailure { err ->
-                        errors += "${URL(tplHostSafe(tpl)).host}: ${err.message}"
-                    }
-                }
-                best
-            }
-
-            if (winner != null) {
-                saveCachedCandidates(trimmedQuery, winner)
-                winner
-            } else {
-                val cached = getCachedCandidates(trimmedQuery)
-                if (cached.isNotEmpty()) {
-                    cached
-                } else {
-                    error(errors.distinct().take(2).joinToString(" | ").ifBlank { "检索超时，请检查节点或镜像源" })
-                }
-            }
-        }
-    }
-
-    private fun checkRateLimited(body: String) {
-        if (body.contains("error code: 1015", ignoreCase = true) ||
-            body.contains("Rate limited (1015)", ignoreCase = true)
-        ) {
-            error("上游限流 (1015)，请稍后再试或确认 VPN 节点")
-        }
-    }
-
-    private fun extractCookieFromHeaders(headersJson: String): String {
-        if (headersJson.isBlank()) return ""
-        return runCatching {
-            val obj = JSONObject(headersJson)
-            obj.optString("Cookie", obj.optString("cookie", ""))
-        }.getOrDefault("")
-    }
-
-    private fun tplHostSafe(tpl: String): String =
-        tpl.replace("{query}", "test").let { if (it.startsWith("http")) it else "https://$it" }
-
-    private fun requestCandidates(
-        targetUrl: String,
-        query: String,
-        config: SearchTemplateConfig
-    ): List<ActressCandidate> {
-        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+    private fun fetchText(urlStr: String): Result<String> = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            instanceFollowRedirects = true
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            )
-            setRequestProperty("Accept", "application/json, text/html;q=0.9,*/*;q=0.8")
-            applyCustomHeaders(config.headersJson)
+            connectTimeout = 8000
+            readTimeout = 10000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            setRequestProperty("Accept", "application/json,text/html,*/*")
         }
-        val code = conn.responseCode
-        val contentType = conn.contentType.orEmpty().lowercase()
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()
-            ?.use { it.readText() }
-            .orEmpty()
-        conn.disconnect()
-        if (code == 429) error("上游限流 (429)，请稍后再试或确认 VPN 节点")
-        require(code in 200..299) { "HTTP $code" }
-        checkRateLimited(body)
-
-        val trimmed = body.trim()
-        return if (contentType.contains("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            parseJsonCandidates(trimmed, config)
-        } else {
-            parseHtmlCandidates(body, targetUrl, query)
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("HTTP $code")
+            text
+        } finally {
+            conn.disconnect()
         }
-    }
-
-    private fun HttpURLConnection.applyCustomHeaders(headersJson: String) {
-        if (headersJson.isBlank()) return
-        val obj = JSONObject(headersJson)
-        obj.keys().forEach { k -> setRequestProperty(k, obj.optString(k)) }
-    }
-
-    private fun parseJsonCandidates(raw: String, config: SearchTemplateConfig): List<ActressCandidate> {
-        val array = if (raw.startsWith("[")) {
-            JSONArray(raw)
-        } else {
-            val root = JSONObject(raw)
-            when {
-                root.opt("results") is JSONArray -> root.getJSONArray("results")
-                root.opt("items") is JSONArray -> root.getJSONArray("items")
-                root.opt("data") is JSONArray -> root.getJSONArray("data")
-                else -> JSONArray()
-            }
-        }
-        val seen = linkedSetOf<String>()
-        return buildList {
-            for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i) ?: continue
-                val name = item.firstNonBlank(config.titleKey, "name", "title", "actress", "code")
-                val url = item.firstNonBlank(config.urlKey, "url", "profileUrl", "detailUrl", "link", "href")
-                val avatarRaw = item.firstNonBlank(config.avatarKey, "avatar", "coverUrl", "cover", "image")
-                val avatar = if (avatarRaw.isNotBlank() && !avatarRaw.endsWith(".svg")) {
-                    JavBusFetcher.proxifyCoverUrl(avatarRaw, SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN)
-                } else {
-                    ""
-                }
-                if (name.isBlank() && url.isBlank()) continue
-                if (url.isNotBlank() && !seen.add(url)) continue
-                add(ActressCandidate(name = name.ifBlank { url }, profileUrl = url, avatarUrl = avatar))
-            }
-        }
-    }
-
-    private fun parseHtmlCandidates(html: String, sourceUrl: String, query: String): List<ActressCandidate> {
-        val doc = Jsoup.parse(html, sourceUrl)
-        val seen = linkedSetOf<String>()
-        return buildList {
-            for (a in doc.select("a[href*=/star/], a[href*=/actors/], a[href*=/v/], a[href*=/movie/]")) {
-                val fullUrl = a.absUrl("href").trim()
-                if (fullUrl.isBlank() || fullUrl == sourceUrl || !seen.add(fullUrl)) continue
-                val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
-                val rawAvatar = img?.absUrl("data-src").orEmpty().ifBlank { img?.absUrl("src").orEmpty() }
-                val avatar = if (rawAvatar.isNotBlank() && !rawAvatar.endsWith(".svg")) {
-                    JavBusFetcher.proxifyCoverUrl(rawAvatar, sourceUrl)
-                } else {
-                    ""
-                }
-                val label = (img?.attr("alt").orEmpty().ifBlank { a.text() })
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                    .ifBlank { query }
-                add(ActressCandidate(name = label, profileUrl = fullUrl, avatarUrl = avatar))
-            }
-        }
-    }
-
-    private fun JSONObject.firstNonBlank(vararg keys: String): String {
-        for (k in keys) {
-            val v = optString(k, "").trim()
-            if (v.isNotEmpty() && v != "null") return v
-        }
-        return ""
     }
 }

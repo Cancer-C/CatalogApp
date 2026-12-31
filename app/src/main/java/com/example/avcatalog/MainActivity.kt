@@ -1,13 +1,11 @@
 package com.example.avcatalog
 
+import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,84 +13,67 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
-import com.example.avcatalog.data.BackupPayload
-import com.example.avcatalog.data.JavBusFetcher
+import com.example.avcatalog.data.CatalogDao
 import com.example.avcatalog.data.OnlineSearchClient
-import com.example.avcatalog.data.OnlineStatsClient
+import com.example.avcatalog.data.SearchBundle
 import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.ui.CatalogScreen
-import com.example.avcatalog.ui.FetchStarDialog
-import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-
-private typealias BoardMap = Map<String, List<VideoCodeEntity>>
-
-private fun encodeBoardsCache(boards: BoardMap): String {
-    val root = JSONObject()
-    boards.forEach { (key, list) ->
-        val arr = JSONArray()
-        list.forEach { item ->
-            arr.put(
-                JSONObject()
-                    .put("code", item.code)
-                    .put("actressName", item.actressName)
-                    .put("category", item.category)
-                    .put("title", item.title)
-                    .put("coverUrl", item.coverUrl)
-                    .put("detailUrl", item.detailUrl)
-                    .put("sourceSite", item.sourceSite)
-            )
-        }
-        root.put(key, arr)
-    }
-    return root.toString()
-}
-
-private fun decodeBoardsCache(raw: String): BoardMap {
-    if (raw.isBlank()) return emptyMap()
-    return runCatching {
-        val root = JSONObject(raw)
-        val result = linkedMapOf<String, List<VideoCodeEntity>>()
-        val keys = root.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val arr = root.optJSONArray(key) ?: continue
-            val list = mutableListOf<VideoCodeEntity>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val code = obj.optString("code", "").trim()
-                if (code.isEmpty()) continue
-                list += VideoCodeEntity(
-                    code = code,
-                    actressName = obj.optString("actressName", ""),
-                    category = obj.optString("category", ""),
-                    title = obj.optString("title", ""),
-                    coverUrl = obj.optString("coverUrl", ""),
-                    detailUrl = obj.optString("detailUrl", ""),
-                    sourceSite = obj.optString("sourceSite", "")
-                )
-            }
-            result[key] = list
-        }
-        result
-    }.getOrDefault(emptyMap())
-}
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    private lateinit var dao: CatalogDao
+    private var pendingImportCallback: ((String) -> Unit)? = null
+    private var pendingExportJson: String = ""
+
+    private val importLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val cb = pendingImportCallback
+        pendingImportCallback = null
+        if (uri == null) {
+            cb?.invoke("已取消匯入")
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            val msg = runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }
+                val bundle = parseCatalogJson(raw)
+                saveSearchBundle(dao, bundle)
+                "已匯入 ${bundle.codes.size} 條番號、${bundle.actresses.size} 位演員"
+            }.getOrElse { "匯入失敗：${it.message}" }
+            cb?.invoke(msg)
+        }
+    }
+
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingExportJson) }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        System.setProperty("java.net.preferIPv4Stack", "true")
-
-        val db = AppDatabase.getInstance(this)
-        val dao = db.dao()
-        val gson = Gson()
+        dao = AppDatabase.getInstance(this).catalogDao()
 
         setContent {
             MaterialTheme {
@@ -111,73 +92,38 @@ class MainActivity : ComponentActivity() {
                 var searchStatus by rememberSaveable { mutableStateOf("") }
 
                 val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
-                val emptyBoards: BoardMap = emptyMap()
+                val emptyBoards: Map<String, List<VideoCodeEntity>> = emptyMap()
                 var rankingsByKey by remember { mutableStateOf(emptyBoards) }
                 var rankingsUpdatedAt by rememberSaveable { mutableStateOf("") }
                 val rankingsUrl = "https://cancer-c.github.io/CatalogApp/rankings.json"
 
-                LaunchedEffect(Unit) {
-                    val cachedBoardsJson = rankPrefs.getString("rankings_boards_json", "").orEmpty()
-                    if (cachedBoardsJson.isNotBlank()) {
-                        rankingsByKey = decodeBoardsCache(cachedBoardsJson)
-                    }
-                    rankingsUpdatedAt = rankPrefs.getString("rankings_updated_at", "").orEmpty()
-
-                    runCatching {
-                        withContext(Dispatchers.IO) { OnlineStatsClient.fetchRankings(rankingsUrl) }
-                    }.onSuccess { payload ->
-                        if (payload.boards.isNotEmpty()) {
-                            rankingsByKey = payload.boards
-                            rankingsUpdatedAt = payload.updatedAt
-                            rankPrefs.edit()
-                                .putString("rankings_boards_json", encodeBoardsCache(payload.boards))
-                                .putString("rankings_updated_at", payload.updatedAt)
-                                .apply()
+                val syncStatsFromUrl: (String) -> Unit = { targetUrl ->
+                    scope.launch {
+                        val url = targetUrl.trim().ifEmpty { statsUrl }
+                        statsUrl = url
+                        statusMessage = "正在同步在線庫..."
+                        val result = runCatching {
+                            val raw = withContext(Dispatchers.IO) { httpGet(url) }
+                            val bundle = parseCatalogJson(raw)
+                            saveSearchBundle(dao, bundle)
+                            bundle
                         }
-                    }
-                }
-
-                val importLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    if (uri != null) {
-                        scope.launch {
-                            runCatching {
-                                val json = withContext(Dispatchers.IO) {
-                                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                                }
-                                val payload = gson.fromJson(json, BackupPayload::class.java)
-                                withContext(Dispatchers.IO) {
-                                    dao.insertActresses(payload.actresses)
-                                    dao.insertCodes(payload.codes)
-                                }
-                            }.onSuccess {
-                                Toast.makeText(this@MainActivity, "导入成功", Toast.LENGTH_SHORT).show()
-                            }.onFailure {
-                                Toast.makeText(this@MainActivity, "导入失败: ${it.message}", Toast.LENGTH_LONG).show()
+                        result.fold(
+                            onSuccess = { bundle ->
+                                lastSyncedAt = nowText()
+                                statusMessage = "同步完成：${bundle.codes.size} 條番號、${bundle.actresses.size} 位演員"
+                            },
+                            onFailure = { err ->
+                                statusMessage = "同步失敗：${err.message}"
                             }
-                        }
-                    }
-                }
-
-                val exportLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.CreateDocument("application/json")
-                ) { uri ->
-                    if (uri != null) {
-                        scope.launch {
-                            runCatching {
-                                val payload = BackupPayload(
-                                    actresses = dao.observeActresses().first(),
-                                    codes = dao.observeCodes().first()
-                                )
-                                val json = gson.toJson(payload)
-                                withContext(Dispatchers.IO) {
-                                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                                }
-                            }.onSuccess {
-                                Toast.makeText(this@MainActivity, "导出成功", Toast.LENGTH_SHORT).show()
-                            }.onFailure {
-                                Toast.makeText(this@MainActivity, "导出失败: ${it.message}", Toast.LENGTH_LONG).show()
+                        )
+                        runCatching {
+                            val rawRank = withContext(Dispatchers.IO) { httpGet(rankingsUrl) }
+                            val parsedRank = parseRankingsJson(rawRank)
+                            if (parsedRank.isNotEmpty()) {
+                                rankingsByKey = parsedRank
+                                rankingsUpdatedAt = nowText()
+                                rankPrefs.edit().putString("rankings_json", rawRank).apply()
                             }
                         }
                     }
@@ -189,116 +135,224 @@ class MainActivity : ComponentActivity() {
                     statsUrl = statsUrl,
                     lastSyncedAt = lastSyncedAt,
                     statusMessage = statusMessage,
+                    onSyncOnline = syncStatsFromUrl,
+                    onOpenFetch = {
+                        showFetchDialog = !showFetchDialog
+                        syncStatsFromUrl(statsUrl)
+                    },
+                    onImportJson = {
+                        pendingImportCallback = { msg -> statusMessage = msg }
+                        importLauncher.launch("application/json")
+                    },
+                    onExportJson = {
+                        pendingExportJson = buildExportJson(actresses, codes)
+                        exportLauncher.launch("av_catalog_backup.json")
+                    },
                     rankingsByKey = rankingsByKey,
                     rankingsUpdatedAt = rankingsUpdatedAt,
                     isSearching = isSearching,
                     searchStatus = searchStatus,
                     onQuickSearch = { query ->
-                        val q = query.trim()
-                        if (q.isNotEmpty() && !isSearching) {
-                            scope.launch {
-                                isSearching = true
-                                searchStatus = "正在后台检索「$q」的番号与封面..."
-                                searchClient.quickSearchAndFetch(q)
-                                    .onSuccess { res ->
-                                        withContext(Dispatchers.IO) {
-                                            val firstCover = res.codes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
-                                            dao.insertActresses(
-                                                listOf(
-                                                    ActressEntity(
-                                                        name = res.actressName,
-                                                        isAmateur = false,
-                                                        tags = "",
-                                                        sourceSite = res.codes.firstOrNull()?.sourceSite.orEmpty(),
-                                                        avatarUrl = firstCover,
-                                                        notes = "共 ${res.codes.size} 部"
-                                                    )
-                                                )
-                                            )
-                                            dao.insertCodes(res.codes)
-                                        }
-                                        searchStatus = "已自动入库「$q」相关影片 ${res.codes.size} 部"
-                                    }
-                                    .onFailure { err ->
-                                        searchStatus = err.message ?: "后台检索失败"
-                                    }
-                                isSearching = false
-                            }
-                        }
-                    },
-                    onDismissSearchStatus = { searchStatus = "" },
-                    onSyncOnline = { targetUrl ->
                         scope.launch {
-                            statusMessage = "正在联网拉取..."
-                            runCatching {
-                                val payload = OnlineStatsClient.fetchStats(targetUrl)
-                                withContext(Dispatchers.IO) {
-                                    if (payload.actresses.isNotEmpty()) dao.insertActresses(payload.actresses)
-                                    if (payload.codes.isNotEmpty()) dao.insertCodes(payload.codes)
-                                }
-                                val rankResult = runCatching {
-                                    withContext(Dispatchers.IO) { OnlineStatsClient.fetchRankings(rankingsUrl) }
-                                }.getOrNull()
-                                Pair(payload, rankResult)
-                            }.onSuccess { (payload, rankResult) ->
-                                statsUrl = targetUrl
-                                lastSyncedAt = payload.updatedAt.ifBlank { "刚刚" }
-                                if (rankResult != null && rankResult.boards.isNotEmpty()) {
-                                    rankingsByKey = rankResult.boards
-                                    rankingsUpdatedAt = rankResult.updatedAt
-                                    rankPrefs.edit()
-                                        .putString("rankings_boards_json", encodeBoardsCache(rankResult.boards))
-                                        .putString("rankings_updated_at", rankResult.updatedAt)
-                                        .apply()
-                                }
-                                val actressCount = if (payload.actressTotal > 0) payload.actressTotal else payload.actresses.size
-                                val amateurCount = if (payload.amateurTotal > 0) payload.amateurTotal else payload.actresses.count { it.isAmateur }
-                                val codeCount = if (payload.codeTotal > 0) payload.codeTotal else payload.codes.size
-                                statusMessage = "同步完成：女优 $actressCount / 素人 $amateurCount / 番号 $codeCount"
-                            }.onFailure { err ->
-                                statusMessage = "同步失败: ${err.message}"
+                            isSearching = true
+                            searchStatus = "正在多源檢索「$query」..."
+                            val bundle = searchClient.searchAll(query)
+
+                            val existingCodes = codes.map { it.code.uppercase() }.toSet()
+                            val newCodes = bundle.codes.filter { it.code.uppercase() !in existingCodes }
+
+                            val existingActors = actresses.map { it.name.trim() }.toSet()
+                            val newActors = bundle.actresses.filter { it.name.trim() !in existingActors }
+
+                            val saved = saveSearchBundle(
+                                dao = dao,
+                                bundle = SearchBundle(actresses = newActors, codes = newCodes)
+                            )
+
+                            searchStatus = when {
+                                newCodes.isNotEmpty() && saved -> "已自動入庫 ${newCodes.size} 條「$query」相關番號"
+                                newActors.isNotEmpty() && saved -> "已自動收錄演員「$query」"
+                                bundle.codes.isNotEmpty() -> "本地已包含 ${bundle.codes.size} 條「$query」相關結果"
+                                else -> "多源未命中「$query」：${bundle.errors.firstOrNull().orEmpty()}"
                             }
+                            isSearching = false
                         }
                     },
-                    onOpenFetch = { showFetchDialog = true },
-                    onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                    onExportJson = { exportLauncher.launch("av_catalog_backup.json") }
+                    onDismissSearchStatus = { searchStatus = "" }
                 )
-
-                if (showFetchDialog) {
-                    FetchStarDialog(
-                        onDismiss = { showFetchDialog = false },
-                        localActresses = actresses,
-                        localCodes = codes,
-                        onFetch = { url, actressName, cookie, onDone ->
-                            scope.launch {
-                                runCatching {
-                                    val result = JavBusFetcher.fetchStarCodes(url, actressName, cookie)
-                                    withContext(Dispatchers.IO) {
-                                        dao.insertActresses(
-                                            listOf(
-                                                ActressEntity(
-                                                    name = result.actressName,
-                                                    isAmateur = false,
-                                                    tags = "",
-                                                    sourceSite = url,
-                                                    notes = "共 ${result.codes.size} 部"
-                                                )
-                                            )
-                                        )
-                                        dao.insertCodes(result.codes)
-                                    }
-                                    result
-                                }.onSuccess { res ->
-                                    onDone("入库 ${res.codes.size} 条", res.searchQueryPipe)
-                                }.onFailure { err ->
-                                    onDone("失败: ${err.message}", "")
-                                }
-                            }
-                        }
-                    )
-                }
             }
         }
     }
 }
+
+private suspend fun httpGet(urlStr: String): String = withContext(Dispatchers.IO) {
+    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 8000
+        readTimeout = 10000
+        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+    }
+    try {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) error("HTTP $code")
+        text
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun parseCatalogJson(raw: String): SearchBundle {
+    val root = JSONObject(raw)
+    val actArr = root.optJSONArray("actresses") ?: JSONArray()
+    val codeArr = root.optJSONArray("codes") ?: JSONArray()
+
+    val actresses = buildList {
+        for (i in 0 until actArr.length()) {
+            val obj = actArr.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            if (name.isEmpty()) continue
+            add(
+                ActressEntity(
+                    id = obj.optInt("id", 0),
+                    name = name,
+                    tags = obj.optString("tags"),
+                    notes = obj.optString("notes"),
+                    avatarUrl = obj.optString("avatarUrl"),
+                    sourceSite = obj.optString("sourceSite"),
+                    isAmateur = obj.optBoolean("isAmateur", false)
+                )
+            )
+        }
+    }
+
+    val codes = buildList {
+        for (i in 0 until codeArr.length()) {
+            val obj = codeArr.optJSONObject(i) ?: continue
+            val code = obj.optString("code").trim().uppercase()
+            if (code.isEmpty()) continue
+            add(
+                VideoCodeEntity(
+                    code = code,
+                    title = obj.optString("title").ifBlank { code },
+                    actressName = obj.optString("actressName"),
+                    category = obj.optString("category"),
+                    coverUrl = obj.optString("coverUrl"),
+                    detailUrl = obj.optString("detailUrl"),
+                    sourceSite = obj.optString("sourceSite")
+                )
+            )
+        }
+    }
+    return SearchBundle(actresses = actresses, codes = codes)
+}
+
+private fun parseRankingsJson(raw: String): Map<String, List<VideoCodeEntity>> {
+    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+    val boardsObj = root.optJSONObject("boards") ?: root
+    val result = linkedMapOf<String, List<VideoCodeEntity>>()
+    val keys = boardsObj.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val arr = boardsObj.optJSONArray(key) ?: continue
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val code = obj.optString("code").trim().uppercase()
+                if (code.isEmpty()) continue
+                add(
+                    VideoCodeEntity(
+                        code = code,
+                        title = obj.optString("title").ifBlank { code },
+                        actressName = obj.optString("actressName"),
+                        category = obj.optString("category"),
+                        coverUrl = obj.optString("coverUrl"),
+                        detailUrl = obj.optString("detailUrl"),
+                        sourceSite = obj.optString("sourceSite")
+                    )
+                )
+            }
+        }
+        if (list.isNotEmpty()) result[key] = list
+    }
+    return result
+}
+
+private fun buildExportJson(actresses: List<ActressEntity>, codes: List<VideoCodeEntity>): String {
+    val actArr = JSONArray().apply {
+        actresses.forEach { a ->
+            put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("name", a.name)
+                    put("tags", a.tags)
+                    put("notes", a.notes)
+                    put("avatarUrl", a.avatarUrl)
+                    put("sourceSite", a.sourceSite)
+                    put("isAmateur", a.isAmateur)
+                }
+            )
+        }
+    }
+    val codeArr = JSONArray().apply {
+        codes.forEach { c ->
+            put(
+                JSONObject().apply {
+                    put("code", c.code)
+                    put("title", c.title)
+                    put("actressName", c.actressName)
+                    put("category", c.category)
+                    put("coverUrl", c.coverUrl)
+                    put("detailUrl", c.detailUrl)
+                    put("sourceSite", c.sourceSite)
+                }
+            )
+        }
+    }
+    return JSONObject().apply {
+        put("actresses", actArr)
+        put("codes", codeArr)
+    }.toString(2)
+}
+
+private suspend fun saveSearchBundle(dao: CatalogDao, bundle: SearchBundle): Boolean =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val codeCandidates = listOf("upsertCodes", "insertCodes", "insertAllCodes", "insertAll")
+            val actorCandidates = listOf("upsertActresses", "insertActresses", "insertAllActresses", "insertAll")
+            var ok = true
+            if (bundle.codes.isNotEmpty()) {
+                ok = invokeSuspendListMethod(dao, codeCandidates, bundle.codes) || ok
+            }
+            if (bundle.actresses.isNotEmpty()) {
+                ok = invokeSuspendListMethod(dao, actorCandidates, bundle.actresses) || ok
+            }
+            ok
+        }.getOrDefault(false)
+    }
+
+private suspend fun invokeSuspendListMethod(
+    target: Any,
+    names: List<String>,
+    items: List<*>
+): Boolean {
+    for (name in names) {
+        val method = target.javaClass.methods.firstOrNull { m ->
+            m.name == name && m.parameterTypes.size == 2 &&
+                List::class.java.isAssignableFrom(m.parameterTypes[0])
+        }
+        if (method != null) {
+            return runCatching {
+                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                    method.invoke(target, items, cont)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+    return false
+}
+
+private fun nowText(): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
