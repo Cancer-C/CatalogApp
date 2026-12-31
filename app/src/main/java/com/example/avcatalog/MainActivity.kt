@@ -215,7 +215,7 @@ private fun parseCatalogJson(raw: String): SearchBundle {
             if (name.isEmpty()) continue
             add(
                 ActressEntity(
-                    id = obj.optInt("id", 0),
+                    id = obj.optLong("id", 0L),
                     name = name,
                     tags = obj.optString("tags"),
                     notes = obj.optString("notes"),

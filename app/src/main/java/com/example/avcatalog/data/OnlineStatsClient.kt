@@ -9,6 +9,30 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+data class SearchTemplateConfig(
+    val endpointTemplate: String = "$CUSTOM_DOMAIN_ORIGIN/search/{query}",
+    val mirrorTemplates: List<String> = DEFAULT_MIRRORS,
+    val headersJson: String = "",
+    val titleKey: String = "title",
+    val urlKey: String = "url",
+    val avatarKey: String = "avatar"
+) {
+    companion object {
+        const val CUSTOM_DOMAIN_ORIGIN = "https://av.xuchen520.vip"
+        val DEFAULT_MIRRORS = listOf(
+            "https://av.xuchen520.vip/search/{query}",
+            "https://plain-shadow-1cd0.bican1314.workers.dev/search?q={query}",
+            "https://cancer-c.github.io/CatalogApp/stats.json"
+        )
+    }
+}
+
+data class ActressCandidate(
+    val name: String,
+    val profileUrl: String = "",
+    val avatarUrl: String = ""
+)
+
 data class SearchBundle(
     val actresses: List<ActressEntity> = emptyList(),
     val codes: List<VideoCodeEntity> = emptyList(),
@@ -17,7 +41,10 @@ data class SearchBundle(
 
 class OnlineSearchClient(private val context: Context) {
 
-    private val primaryOrigin = "https://av.xuchen520.vip"
+    private val prefs = context.getSharedPreferences("online_search_prefs", Context.MODE_PRIVATE)
+    private val cacheStore = mutableMapOf<String, List<ActressCandidate>>()
+
+    private val primaryOrigin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
     private val backupEndpoints = listOf(
         "https://plain-shadow-1cd0.bican1314.workers.dev/search?q=",
         "https://cancer-c.github.io/CatalogApp/stats.json"
@@ -35,6 +62,56 @@ class OnlineSearchClient(private val context: Context) {
         "大奶" to listOf("巨乳", "爆乳", "超乳"),
         "爆乳" to listOf("巨乳", "爆乳", "超乳")
     )
+
+    fun loadTemplate(): SearchTemplateConfig {
+        val ep = prefs.getString("endpoint", null) ?: "$primaryOrigin/search/{query}"
+        val mirrorsRaw = prefs.getString("mirrors", null)
+        val mirrors = mirrorsRaw?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.ifEmpty { SearchTemplateConfig.DEFAULT_MIRRORS }
+            ?: SearchTemplateConfig.DEFAULT_MIRRORS
+        val headers = prefs.getString("headers", "") ?: ""
+        return SearchTemplateConfig(
+            endpointTemplate = ep,
+            mirrorTemplates = mirrors,
+            headersJson = headers
+        )
+    }
+
+    fun saveTemplate(cfg: SearchTemplateConfig) {
+        prefs.edit()
+            .putString("endpoint", cfg.endpointTemplate)
+            .putString("mirrors", cfg.mirrorTemplates.joinToString("\n"))
+            .putString("headers", cfg.headersJson)
+            .apply()
+    }
+
+    fun getCachedCandidates(query: String): List<ActressCandidate> =
+        cacheStore[query.trim().lowercase()].orEmpty()
+
+    suspend fun searchActress(
+        query: String,
+        cfg: SearchTemplateConfig = loadTemplate()
+    ): Result<List<ActressCandidate>> = runCatching {
+        val bundle = searchAll(query)
+        val list = buildList {
+            bundle.actresses.forEach { a ->
+                add(ActressCandidate(name = a.name, profileUrl = a.sourceSite, avatarUrl = a.avatarUrl))
+            }
+            bundle.codes.forEach { c ->
+                add(
+                    ActressCandidate(
+                        name = "${c.code} ${c.title}".trim(),
+                        profileUrl = c.detailUrl.ifBlank { c.sourceSite },
+                        avatarUrl = c.coverUrl
+                    )
+                )
+            }
+        }
+        if (list.isNotEmpty()) {
+            cacheStore[query.trim().lowercase()] = list
+        }
+        list
+    }
 
     suspend fun searchAll(query: String): SearchBundle = withContext(Dispatchers.IO) {
         val q = query.trim()
@@ -160,7 +237,7 @@ class OnlineSearchClient(private val context: Context) {
             val hay = "$name $tags $notes".lowercase()
             if (name.isNotBlank() && terms.any { hay.contains(it) }) {
                 outActresses[name] = ActressEntity(
-                    id = obj.optInt("id", 0),
+                    id = obj.optLong("id", 0L),
                     name = name,
                     tags = tags,
                     notes = notes,

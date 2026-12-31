@@ -334,7 +334,7 @@ fun FetchStarDialog(
                 OutlinedTextField(value = cookie, onValueChange = { cookie = it }, modifier = Modifier.fillMaxWidth(), label = { Text("可选 Cookie") }, singleLine = true)
                 if (status.isNotBlank()) Text(status, color = SheetSub, style = MaterialTheme.typography.bodySmall)
                 if (pipeQuery.isNotBlank()) {
-                    OutlinedTextField(value = pipeQuery, onValueChange = {}, modifier = Modifier.fillMaxWidth(), readOnly = true, label = { Text("检索串") }, maxLines = 3)
+                    OutlinedTextField(value = pipeQuery, onValueChange = { }, modifier = Modifier.fillMaxWidth(), readOnly = true, label = { Text("检索串") }, maxLines = 3)
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = SheetBlue, contentColor = Color.White),
                         onClick = { clipboard.setText(AnnotatedString(pipeQuery)) }
