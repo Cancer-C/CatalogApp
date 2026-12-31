@@ -28,7 +28,6 @@ import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
 import java.net.URLDecoder
-import java.net.URLEncoder
 import kotlinx.coroutines.launch
 
 private val SheetBg = Color(0xFFFFFFFF)
@@ -59,14 +58,14 @@ private fun normalizeDisplayImageUrl(raw: String): String? {
     if (trimmed.isEmpty()) return null
     val marker = "/img?u="
     val lastIdx = trimmed.lastIndexOf(marker)
-    if (lastIdx != -1) {
+    val target = if (lastIdx != -1) {
         val inner = trimmed.substring(lastIdx + marker.length).substringBefore("&")
         val decoded = runCatching { URLDecoder.decode(inner, "UTF-8") }.getOrDefault(inner)
-        if (decoded.startsWith("http")) {
-            return "${SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN}/img?u=${URLEncoder.encode(decoded, "UTF-8")}"
-        }
+        if (decoded.startsWith("http")) decoded else trimmed
+    } else {
+        trimmed
     }
-    return trimmed
+    return target.takeIf { it.startsWith("http") }
 }
 
 @Composable
