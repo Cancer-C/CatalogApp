@@ -235,7 +235,6 @@ object TorrentDownloadManager {
                     runCatching {
                         existingHandle.resume()
                         existingHandle.forceReannounce()
-                        existingHandle.forceDhtAnnounce()
                     }
                     taskMeta[hash]?.let { prev ->
                         taskMeta[hash] = prev.copy(
@@ -387,7 +386,6 @@ object TorrentDownloadManager {
                                 runCatching {
                                     handle.resume()
                                     handle.forceReannounce()
-                                    handle.forceDhtAnnounce()
                                 }
                             }
                             AlertType.TORRENT_FINISHED -> {
