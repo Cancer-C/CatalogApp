@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,6 +19,7 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.AppDatabase
 import com.example.avcatalog.data.CatalogDao
 import com.example.avcatalog.data.OnlineSearchClient
+import com.example.avcatalog.data.ScriptConverter
 import com.example.avcatalog.data.SearchBundle
 import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.ui.CatalogScreen
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
                 var isSearching by rememberSaveable { mutableStateOf(false) }
                 var searchStatus by rememberSaveable { mutableStateOf("") }
+                var aliasVersion by remember { mutableIntStateOf(0) }
 
                 val rankPrefs = remember { getSharedPreferences("rankings_cache_prefs", MODE_PRIVATE) }
                 val emptyBoards: Map<String, List<VideoCodeEntity>> = emptyMap()
@@ -152,27 +155,44 @@ class MainActivity : ComponentActivity() {
                     rankingsUpdatedAt = rankingsUpdatedAt,
                     isSearching = isSearching,
                     searchStatus = searchStatus,
+                    aliasVersion = aliasVersion,
                     onQuickSearch = { query ->
                         scope.launch {
                             isSearching = true
-                            searchStatus = "正在多源檢索「$query」..."
+                            searchStatus = "正在多語言多源檢索「$query」..."
                             val bundle = searchClient.searchAll(query)
+                            aliasVersion++
 
-                            val existingCodes = codes.map { it.code.uppercase() }.toSet()
-                            val newCodes = bundle.codes.filter { it.code.uppercase() !in existingCodes }
+                            val existingCodeMap = codes.associateBy { it.code.uppercase() }
+                            val codesToSave = bundle.codes.filter { incoming ->
+                                val prev = existingCodeMap[incoming.code.uppercase()]
+                                prev == null || (prev.coverUrl.isBlank() && incoming.coverUrl.isNotBlank())
+                            }
 
-                            val existingActors = actresses.map { it.name.trim() }.toSet()
-                            val newActors = bundle.actresses.filter { it.name.trim() !in existingActors }
+                            val existingActorMap = actresses.associateBy { ScriptConverter.foldForMatch(it.name) }
+                            val actorsToSave = bundle.actresses.filter { incoming ->
+                                val prev = existingActorMap[ScriptConverter.foldForMatch(incoming.name)]
+                                prev == null || (prev.avatarUrl.isBlank() && incoming.avatarUrl.isNotBlank())
+                            }
 
                             val saved = saveSearchBundle(
                                 dao = dao,
-                                bundle = SearchBundle(actresses = newActors, codes = newCodes)
+                                bundle = SearchBundle(actresses = actorsToSave, codes = codesToSave)
                             )
 
+                            val displayTarget = if (
+                                bundle.resolvedName.isNotBlank() &&
+                                ScriptConverter.foldForMatch(bundle.resolvedName) != ScriptConverter.foldForMatch(query)
+                            ) {
+                                "「${bundle.resolvedName}」（匹配：$query）"
+                            } else {
+                                "「$query」"
+                            }
+
                             searchStatus = when {
-                                newCodes.isNotEmpty() && saved -> "已自動入庫 ${newCodes.size} 條「$query」相關番號"
-                                newActors.isNotEmpty() && saved -> "已自動收錄演員「$query」"
-                                bundle.codes.isNotEmpty() -> "本地已包含 ${bundle.codes.size} 條「$query」相關結果"
+                                codesToSave.isNotEmpty() && saved -> "已自動入庫 ${codesToSave.size} 條${displayTarget}相關番號"
+                                actorsToSave.isNotEmpty() && saved -> "已自動收錄演員${displayTarget}"
+                                bundle.codes.isNotEmpty() -> "本地已包含 ${bundle.codes.size} 條${displayTarget}相關結果"
                                 else -> "多源未命中「$query」：${bundle.errors.firstOrNull().orEmpty()}"
                             }
                             isSearching = false

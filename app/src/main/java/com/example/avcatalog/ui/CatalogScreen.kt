@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.avcatalog.data.ActressEntity
+import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.VideoCodeEntity
 import java.net.URLDecoder
 
@@ -103,11 +104,13 @@ fun CatalogScreen(
     rankingsUpdatedAt: String = "",
     isSearching: Boolean = false,
     searchStatus: String = "",
+    aliasVersion: Int = 0,
     onQuickSearch: (String) -> Unit = {},
     onDismissSearchStatus: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -134,17 +137,18 @@ fun CatalogScreen(
     var mineNotice by remember { mutableStateOf("") }
     var detailItem by remember { mutableStateOf<DetailItem?>(null) }
 
-    val queryLower = searchText.trim().lowercase()
+    val queryMatcher = remember(searchText, aliasVersion) {
+        nameResolver.buildLocalMatcher(searchText)
+    }
+    val advActorMatcher = remember(advFilter.actorFilter, aliasVersion) {
+        if (advFilter.actorFilter == "不限") null else nameResolver.buildLocalMatcher(advFilter.actorFilter)
+    }
 
     val filteredCodes = remember(
-        codes, queryLower, selectedTab, homeSection, followChip, sortDesc, advFilter
+        codes, searchText, aliasVersion, selectedTab, homeSection, followChip, sortDesc, advFilter
     ) {
         val base = codes.filter { item ->
-            val qOk = queryLower.isEmpty() ||
-                item.code.lowercase().contains(queryLower) ||
-                item.actressName.lowercase().contains(queryLower) ||
-                item.title.lowercase().contains(queryLower) ||
-                item.category.lowercase().contains(queryLower)
+            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
             if (!qOk) return@filter false
 
             if (selectedTab == 0 && homeSection == "我的關注") {
@@ -161,8 +165,8 @@ fun CatalogScreen(
             }
 
             if (selectedTab == 2) {
-                if (advFilter.actorFilter != "不限" && !item.actressName.contains(advFilter.actorFilter)) return@filter false
-                if (advFilter.studioFilter != "不限" && !item.title.contains(advFilter.studioFilter)) return@filter false
+                if (advActorMatcher != null && !advActorMatcher(arrayOf(item.actressName, item.title))) return@filter false
+                if (advFilter.studioFilter != "不限" && !item.title.contains(advFilter.studioFilter, ignoreCase = true)) return@filter false
                 if (advFilter.selectedCategories.isNotEmpty() &&
                     advFilter.selectedCategories.none { item.category.contains(it) || item.title.contains(it) }
                 ) return@filter false
@@ -175,12 +179,9 @@ fun CatalogScreen(
         if (sortDesc || advFilter.sortBy == "發行日期") base.reversed() else base
     }
 
-    val filteredActresses = remember(actresses, queryLower, actorDomain) {
+    val filteredActresses = remember(actresses, searchText, aliasVersion, actorDomain) {
         actresses.filter { item ->
-            val qOk = queryLower.isEmpty() ||
-                item.name.lowercase().contains(queryLower) ||
-                item.tags.lowercase().contains(queryLower) ||
-                item.notes.lowercase().contains(queryLower)
+            val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
             val domOk = when (actorDomain) {
                 "無碼" -> item.tags.contains("無碼")
                 "有碼(男)" -> item.tags.contains("男優")
@@ -520,7 +521,7 @@ private fun TopSearchHeader(
                     textStyle = LocalTextStyle.current.copy(color = JdbTextPrimary, fontSize = 14.sp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
-                            Text("輸入演員或番號，直接點檢索自動抓取", color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1)
+                            Text("輸入中/英/日文演員名或番號，點檢索抓取", color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
                     }
@@ -825,6 +826,7 @@ private fun ActorTabContent(
     onActorClick: (ActressEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -844,6 +846,7 @@ private fun ActorTabContent(
         ) {
             items(actresses, key = { "${it.id}_${it.name}" }) { actor ->
                 val avatarModel = normalizeCoverUrl(actor.avatarUrl)
+                val aliasSubtitle = remember(actor.name) { nameResolver.getDisplayAliases(actor.name) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onActorClick(actor) }) {
                     AsyncImage(
                         model = if (avatarModel == null) null else ImageRequest.Builder(context)
@@ -857,6 +860,9 @@ private fun ActorTabContent(
                     )
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(actor.name, fontSize = 12.sp, color = JdbTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    if (aliasSubtitle.isNotBlank()) {
+                        Text(aliasSubtitle, fontSize = 10.sp, color = JdbTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }

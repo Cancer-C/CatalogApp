@@ -13,8 +13,40 @@ data class FetchResult(
     val searchQueryPipe: String
 )
 
+data class ParsedStar(
+    val name: String,
+    val starUrl: String,
+    val avatarUrl: String
+)
+
 object JavBusFetcher {
     private val codeRegex = Regex("""\b[A-Z]{2,6}-?\d{2,5}\b""", RegexOption.IGNORE_CASE)
+
+    // Common HTML/CSS/protocol tokens that accidentally match [A-Z]{2,6}-\d{2,5}
+    private val noiseCodePrefixes = setOf(
+        "XS", "SM", "MD", "LG", "XL", "XXL", "COL", "ROW", "BTN", "NAV", "TAB", "BOX",
+        "IMG", "SVG", "PNG", "JPG", "GIF", "CSS", "UTF", "ISO", "SHA", "MD5", "RGB",
+        "HSL", "URL", "URI", "API", "APP", "WEB", "NET", "COM", "ORG", "HTTP", "HTML",
+        "FONT", "LINE", "TEXT", "FLEX", "GRID", "AUTO", "NONE", "LEFT", "SIZE", "BASE",
+        "ICON", "MENU", "ITEM", "LIST", "PAGE", "CARD", "FORM", "ARIA", "DATA", "META",
+        "HEAD", "BODY", "MAIN", "FOOT", "WRAP", "INNER", "OUTER", "MODAL", "ALERT",
+        "BADGE", "LABEL", "INPUT", "GROUP", "PANEL", "TABLE", "TITLE", "THUMB", "PHOTO",
+        "COVER", "VIDEO", "MOVIE", "STAR", "ACTOR", "BLOCK", "WIDTH", "HEIGHT", "MARGIN",
+        "PADDING", "BORDER", "RADIUS", "SHADOW", "COLOR", "WHITE", "BLACK", "ROUND",
+        "SMALL", "LARGE", "FIRST", "LAST", "NEXT", "PREV", "PULL", "PUSH", "OFFSET"
+    )
+
+    fun isLikelyJavCode(code: String): Boolean {
+        val up = code.trim().uppercase()
+        val dashIdx = up.indexOf('-')
+        val prefix = if (dashIdx > 0) up.substring(0, dashIdx) else up.takeWhile { it.isLetter() }
+        val digits = if (dashIdx > 0) up.substring(dashIdx + 1) else up.dropWhile { it.isLetter() }
+        if (prefix.length !in 2..6 || digits.length !in 2..5) return false
+        if (!digits.all { it.isDigit() }) return false
+        if (prefix in noiseCodePrefixes) return false
+        return true
+    }
+
     private val proxyHosts = setOf(
         "av.xuchen520.vip",
         "plain-shadow-1cd0.bican1314.workers.dev"
@@ -49,6 +81,18 @@ object JavBusFetcher {
             SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
         }
         return "$proxyOrigin/img?u=${URLEncoder.encode(coverUrl, "UTF-8")}"
+    }
+
+    /**
+     * Normalizes localized JavBus star URLs (e.g. `/en/star/xyz` or `/ja/star/xyz`) to canonical `/star/xyz`
+     * while preserving `/uncensored/star/xyz`.
+     */
+    fun toCanonicalStarUrl(starUrl: String): String {
+        val trimmed = starUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        return trimmed
+            .replace(Regex("""/(?:en|ja|ko)/uncensored/star/""", RegexOption.IGNORE_CASE), "/uncensored/star/")
+            .replace(Regex("""/(?:en|ja|ko)/star/""", RegexOption.IGNORE_CASE), "/star/")
     }
 
     fun fetchHtml(url: String, cookie: String = "", connectMs: Int = 8_000, readMs: Int = 12_000): String {
@@ -88,15 +132,76 @@ object JavBusFetcher {
         return html
     }
 
+    fun extractCanonicalActressName(html: String, baseUrl: String): String {
+        val doc = Jsoup.parse(html, baseUrl)
+        val raw = listOf(
+            doc.selectFirst(".avatar-box .photo-info span.pb10")?.text().orEmpty(),
+            doc.selectFirst(".avatar-box .photo-info span")?.text().orEmpty(),
+            doc.selectFirst(".star-name")?.text().orEmpty(),
+            doc.selectFirst("h3")?.text().orEmpty()
+        ).firstOrNull { it.isNotBlank() }.orEmpty().trim()
+        if (raw.isNotBlank()) {
+            return raw.substringBefore(" - ").substringBefore("（").trim()
+        }
+        val pageTitle = doc.title().trim()
+        if (pageTitle.isNotBlank()) {
+            val cleaned = pageTitle
+                .substringBefore(" - JavBus")
+                .substringBefore(" - 影片")
+                .substringBefore(" - 女優")
+                .substringBefore(" - Actress")
+                .substringBefore(" | ")
+                .trim()
+            if (cleaned.isNotBlank() && !cleaned.contains("JavBus", ignoreCase = true) && cleaned.length <= 30) {
+                return cleaned
+            }
+        }
+        return ""
+    }
+
+    fun parseStarsFromHtml(html: String, baseUrl: String): List<ParsedStar> {
+        checkRateLimitBody(html)
+        val doc = Jsoup.parse(html, baseUrl)
+        val seen = LinkedHashSet<String>()
+        val results = mutableListOf<ParsedStar>()
+
+        val anchors = doc.select("a.avatar-box[href*=/star/], a[href*=/star/], a[href*=/actors/]")
+        for (a in anchors) {
+            val rawUrl = a.absUrl("href").trim()
+            if (rawUrl.isBlank() || !rawUrl.startsWith("http")) continue
+            val canonicalUrl = toCanonicalStarUrl(rawUrl)
+            if (!seen.add(canonicalUrl)) continue
+
+            val img = a.selectFirst("img")
+            val rawAvatar = listOf(
+                img?.absUrl("data-src").orEmpty(),
+                img?.absUrl("data-original").orEmpty(),
+                img?.absUrl("src").orEmpty()
+            ).firstOrNull { it.startsWith("http") && !it.endsWith(".svg") }.orEmpty().trim()
+            val avatarUrl = proxifyCoverUrl(rawAvatar, baseUrl)
+
+            val name = listOf(
+                a.selectFirst(".photo-info span")?.text().orEmpty(),
+                img?.attr("title").orEmpty(),
+                img?.attr("alt").orEmpty(),
+                a.attr("title"),
+                a.text()
+            ).firstOrNull { it.isNotBlank() }.orEmpty().replace(Regex("\\s+"), " ").trim()
+
+            results += ParsedStar(
+                name = name,
+                starUrl = canonicalUrl,
+                avatarUrl = avatarUrl
+            )
+        }
+        return results
+    }
+
     fun parseMoviesFromHtml(html: String, baseUrl: String, fallbackActress: String): List<VideoCodeEntity> {
         checkRateLimitBody(html)
         val doc = Jsoup.parse(html, baseUrl)
         val resolvedActress = fallbackActress.trim().ifBlank {
-            doc.selectFirst("h3, h1, .star-name, .avatar-box .photo-info span")
-                ?.text()
-                ?.trim()
-                .orEmpty()
-                .ifBlank { "未知女优" }
+            extractCanonicalActressName(html, baseUrl).ifBlank { "未知女优" }
         }
 
         val items = linkedMapOf<String, VideoCodeEntity>()
@@ -120,7 +225,10 @@ object JavBusFetcher {
                 el.text()
             ).joinToString(" ")
 
-            val matchedCode = codeRegex.find(rawText)?.value?.uppercase() ?: continue
+            val matchedCode = codeRegex.findAll(rawText)
+                .map { it.value.uppercase() }
+                .firstOrNull { isLikelyJavCode(it) }
+                ?: continue
             val normalizedCode = if (!matchedCode.contains("-") && matchedCode.length >= 4) {
                 val letters = matchedCode.takeWhile { it.isLetter() }
                 val digits = matchedCode.dropWhile { it.isLetter() }
@@ -151,9 +259,7 @@ object JavBusFetcher {
     }
 
     fun extractFirstStarUrl(html: String, baseUrl: String): String {
-        val doc = Jsoup.parse(html, baseUrl)
-        val a = doc.selectFirst("a[href*=/star/], a[href*=/actors/]") ?: return ""
-        return a.absUrl("href").trim()
+        return parseStarsFromHtml(html, baseUrl).firstOrNull()?.starUrl.orEmpty()
     }
 
     suspend fun fetchStarCodes(

@@ -36,31 +36,20 @@ data class ActressCandidate(
 data class SearchBundle(
     val actresses: List<ActressEntity> = emptyList(),
     val codes: List<VideoCodeEntity> = emptyList(),
-    val errors: List<String> = emptyList()
+    val errors: List<String> = emptyList(),
+    val resolvedName: String = ""
 )
 
 class OnlineSearchClient(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("online_search_prefs", Context.MODE_PRIVATE)
+    private val resolver = ActressNameResolver.getInstance(context)
     private val cacheStore = mutableMapOf<String, List<ActressCandidate>>()
 
     private val primaryOrigin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
     private val backupEndpoints = listOf(
         "https://plain-shadow-1cd0.bican1314.workers.dev/search?q=",
         "https://cancer-c.github.io/CatalogApp/stats.json"
-    )
-
-    private val categoryAliases = mapOf(
-        "中字" to listOf("字幕", "中字", "chinese"),
-        "字幕" to listOf("字幕", "中字", "chinese"),
-        "中文字幕" to listOf("字幕", "中字", "chinese"),
-        "无码" to listOf("无码", "uncensored", "heyzo", "smbd", "smd", "cwp", "skyhd"),
-        "步兵" to listOf("无码", "uncensored", "heyzo", "smbd", "smd"),
-        "有码" to listOf("有码", "字幕", "vr"),
-        "骑兵" to listOf("有码", "字幕", "vr"),
-        "巨乳" to listOf("巨乳", "爆乳", "超乳"),
-        "大奶" to listOf("巨乳", "爆乳", "超乳"),
-        "爆乳" to listOf("巨乳", "爆乳", "超乳")
     )
 
     fun loadTemplate(): SearchTemplateConfig {
@@ -86,7 +75,7 @@ class OnlineSearchClient(private val context: Context) {
     }
 
     fun getCachedCandidates(query: String): List<ActressCandidate> =
-        cacheStore[query.trim().lowercase()].orEmpty()
+        cacheStore[ScriptConverter.foldForMatch(query)].orEmpty()
 
     suspend fun searchActress(
         query: String,
@@ -95,7 +84,13 @@ class OnlineSearchClient(private val context: Context) {
         val bundle = searchAll(query)
         val list = buildList {
             bundle.actresses.forEach { a ->
-                add(ActressCandidate(name = a.name, profileUrl = a.sourceSite, avatarUrl = a.avatarUrl))
+                val aliasHint = resolver.getDisplayAliases(a.name)
+                val displayName = if (aliasHint.isNotBlank() && !a.name.contains(aliasHint)) {
+                    "${a.name} ($aliasHint)"
+                } else {
+                    a.name
+                }
+                add(ActressCandidate(name = displayName, profileUrl = a.sourceSite, avatarUrl = a.avatarUrl))
             }
             bundle.codes.forEach { c ->
                 add(
@@ -108,7 +103,7 @@ class OnlineSearchClient(private val context: Context) {
             }
         }
         if (list.isNotEmpty()) {
-            cacheStore[query.trim().lowercase()] = list
+            cacheStore[ScriptConverter.foldForMatch(query)] = list
         }
         list
     }
@@ -117,79 +112,321 @@ class OnlineSearchClient(private val context: Context) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext SearchBundle()
 
-        val qLower = q.lowercase()
-        val expandedTerms = buildSet {
-            add(qLower)
-            categoryAliases[q]?.forEach { add(it.lowercase()) }
-            categoryAliases[qLower]?.forEach { add(it.lowercase()) }
-        }
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        val isCode = Regex("^[A-Za-z]{2,6}-?\\d{2,5}$").matches(q)
+        val isCode = ScriptConverter.isJavCode(q)
         val compactCode = q.uppercase().replace("-", "")
-
         val collectedCodes = linkedMapOf<String, VideoCodeEntity>()
         val collectedActresses = linkedMapOf<String, ActressEntity>()
         val errors = mutableListOf<String>()
 
-        val primaryUrls = if (isCode) {
-            listOf(
+        if (isCode) {
+            val encoded = URLEncoder.encode(q, "UTF-8")
+            val primaryUrls = listOf(
                 "$primaryOrigin/$q",
                 "$primaryOrigin/$compactCode",
                 "$primaryOrigin/search/$encoded"
             )
-        } else {
-            listOf(
-                "$primaryOrigin/search/$encoded",
-                "$primaryOrigin/star/$encoded",
-                "$primaryOrigin/uncensored/search/$encoded"
-            )
-        }
-
-        for (url in primaryUrls) {
-            val res = fetchText(url)
-            res.fold(
-                onSuccess = { body ->
-                    parseHtmlFallback(body, q, url, collectedCodes, collectedActresses)
-                },
-                onFailure = { err ->
-                    errors += "主源(${url.removePrefix("https://").take(32)}): ${err.message}"
-                }
-            )
-            if (collectedCodes.isNotEmpty()) break
-        }
-
-        if (collectedCodes.isEmpty()) {
-            for (base in backupEndpoints) {
-                val target = if (base.endsWith("stats.json")) base else "$base$encoded"
-                val res = fetchText(target)
-                res.fold(
+            for (url in primaryUrls) {
+                fetchText(url).fold(
                     onSuccess = { body ->
-                        val trimmed = body.trimStart()
-                        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                            parseJsonFallback(
-                                raw = body,
-                                terms = expandedTerms,
-                                compactCode = compactCode,
-                                outCodes = collectedCodes,
-                                outActresses = collectedActresses
-                            )
-                        } else {
-                            parseHtmlFallback(body, q, target, collectedCodes, collectedActresses)
-                        }
+                        parseMoviePage(body, q, url, collectedCodes, collectedActresses, fallbackActress = "")
                     },
                     onFailure = { err ->
-                        errors += "备用(${base.removePrefix("https://").take(26)}): ${err.message}"
+                        errors += "主源(${url.removePrefix("https://").take(32)}): ${err.message}"
                     }
                 )
-                if (collectedCodes.isNotEmpty() || collectedActresses.isNotEmpty()) break
+                if (collectedCodes.isNotEmpty()) break
+            }
+
+            if (collectedCodes.isEmpty()) {
+                val terms = setOf(ScriptConverter.foldForMatch(q), q.lowercase())
+                searchBackups(q, terms, compactCode, collectedCodes, collectedActresses, errors)
+            }
+
+            return@withContext SearchBundle(
+                actresses = collectedActresses.values.toList(),
+                codes = collectedCodes.values.toList(),
+                errors = errors,
+                resolvedName = q.uppercase()
+            )
+        }
+
+        // Non-code query: resolve Chinese / English / Japanese actress aliases (local dict + online Wikipedia/Wikidata)
+        val resolved = resolver.resolveOnline(q)
+        val jpCandidates = resolved.japaneseCandidates.distinct().take(4)
+        val enCandidates = resolved.englishCandidates.distinct().take(3)
+        var resolvedDisplayName = resolved.canonicalJapanese ?: q
+
+        // Phase A: Star lookup using Japanese candidates (most accurate & returns full actress catalog + covers)
+        for (jp in jpCandidates) {
+            if (collectedCodes.isNotEmpty()) break
+            val encodedJp = URLEncoder.encode(jp, "UTF-8")
+            val starSearchUrl = "$primaryOrigin/searchstar/$encodedJp"
+            val found = fetchAndFollowStar(
+                searchUrl = starSearchUrl,
+                originalQuery = q,
+                searchTerm = jp,
+                collectedCodes = collectedCodes,
+                collectedActresses = collectedActresses,
+                errors = errors
+            )
+            if (found.isNotBlank()) {
+                resolvedDisplayName = found
+                break
+            }
+        }
+
+        // Phase B: English star lookup on JavBus /en/searchstar/ (universal fallback for ALL English names!)
+        if (collectedCodes.isEmpty() && enCandidates.isNotEmpty()) {
+            for (en in enCandidates) {
+                if (collectedCodes.isNotEmpty()) break
+                val encodedEn = URLEncoder.encode(en, "UTF-8")
+                val enStarSearchUrl = "$primaryOrigin/en/searchstar/$encodedEn"
+                val found = fetchAndFollowStar(
+                    searchUrl = enStarSearchUrl,
+                    originalQuery = q,
+                    searchTerm = en,
+                    collectedCodes = collectedCodes,
+                    collectedActresses = collectedActresses,
+                    errors = errors
+                )
+                if (found.isNotBlank()) {
+                    resolvedDisplayName = found
+                    break
+                }
+            }
+        }
+
+        // Phase C: General movie search & uncensored search (Japanese candidates first, then English)
+        if (collectedCodes.isEmpty()) {
+            val searchUrls = buildList {
+                for (jp in jpCandidates.take(3)) {
+                    val enc = URLEncoder.encode(jp, "UTF-8")
+                    add("$primaryOrigin/search/$enc" to jp)
+                    add("$primaryOrigin/uncensored/searchstar/$enc" to jp)
+                    add("$primaryOrigin/uncensored/search/$enc" to jp)
+                }
+                for (en in enCandidates.take(2)) {
+                    val enc = URLEncoder.encode(en, "UTF-8")
+                    add("$primaryOrigin/en/search/$enc" to en)
+                    add("$primaryOrigin/en/uncensored/searchstar/$enc" to en)
+                }
+            }.distinctBy { it.first }
+
+            for ((url, term) in searchUrls) {
+                if (collectedCodes.isNotEmpty()) break
+                if (url.contains("/searchstar/")) {
+                    val found = fetchAndFollowStar(
+                        searchUrl = url,
+                        originalQuery = q,
+                        searchTerm = term,
+                        collectedCodes = collectedCodes,
+                        collectedActresses = collectedActresses,
+                        errors = errors
+                    )
+                    if (found.isNotBlank()) {
+                        resolvedDisplayName = found
+                        break
+                    }
+                } else {
+                    fetchText(url).fold(
+                        onSuccess = { body ->
+                            val actressLabel = resolved.canonicalJapanese ?: term
+                            val countBefore = collectedCodes.size
+                            parseMoviePage(body, q, url, collectedCodes, collectedActresses, fallbackActress = actressLabel)
+                            if (collectedCodes.size > countBefore) {
+                                resolvedDisplayName = actressLabel
+                                resolver.rememberAlias(q, actressLabel, term)
+                            } else {
+                                // Some search pages include a star card link — follow it if present
+                                val star = pickBestStar(JavBusFetcher.parseStarsFromHtml(body, url), term, q)
+                                if (star != null) {
+                                    val followed = fetchStarPage(
+                                        star = star,
+                                        originalQuery = q,
+                                        searchTerm = term,
+                                        collectedCodes = collectedCodes,
+                                        collectedActresses = collectedActresses,
+                                        errors = errors
+                                    )
+                                    if (followed.isNotBlank()) resolvedDisplayName = followed
+                                }
+                            }
+                        },
+                        onFailure = { err ->
+                            errors += "主源(${url.removePrefix("https://").take(32)}): ${err.message}"
+                        }
+                    )
+                }
+            }
+        }
+
+        // Phase D: Backup endpoints (workers.dev with Japanese term + stats.json with full multilingual terms)
+        if (collectedCodes.isEmpty() && collectedActresses.isEmpty()) {
+            val backupQuery = jpCandidates.firstOrNull() ?: q
+            val refreshedTerms = resolver.resolveLocal(q).allMatchTerms
+            searchBackups(backupQuery, refreshedTerms, compactCode, collectedCodes, collectedActresses, errors)
+        }
+
+        // Ensure discovered canonical Japanese name is remembered bidirectionally with user's query
+        if (collectedCodes.isNotEmpty() || collectedActresses.isNotEmpty()) {
+            val bestActor = collectedActresses.values.firstOrNull()?.name
+                ?: collectedCodes.values.firstOrNull()?.actressName
+                ?: resolvedDisplayName
+            if (bestActor.isNotBlank()) {
+                resolvedDisplayName = bestActor
+                if (ScriptConverter.foldForMatch(bestActor) != ScriptConverter.foldForMatch(q)) {
+                    resolver.rememberAlias(q, bestActor)
+                }
             }
         }
 
         SearchBundle(
             actresses = collectedActresses.values.toList(),
             codes = collectedCodes.values.toList(),
+            errors = errors,
+            resolvedName = resolvedDisplayName
+        )
+    }
+
+    private fun fetchAndFollowStar(
+        searchUrl: String,
+        originalQuery: String,
+        searchTerm: String,
+        collectedCodes: LinkedHashMap<String, VideoCodeEntity>,
+        collectedActresses: LinkedHashMap<String, ActressEntity>,
+        errors: MutableList<String>
+    ): String {
+        val html = fetchText(searchUrl).fold(
+            onSuccess = { it },
+            onFailure = { err ->
+                errors += "主源(${searchUrl.removePrefix("https://").take(32)}): ${err.message}"
+                return ""
+            }
+        )
+        val stars = JavBusFetcher.parseStarsFromHtml(html, searchUrl)
+        val bestStar = pickBestStar(stars, searchTerm, originalQuery) ?: return ""
+        return fetchStarPage(
+            star = bestStar,
+            originalQuery = originalQuery,
+            searchTerm = searchTerm,
+            collectedCodes = collectedCodes,
+            collectedActresses = collectedActresses,
             errors = errors
         )
+    }
+
+    private fun fetchStarPage(
+        star: ParsedStar,
+        originalQuery: String,
+        searchTerm: String,
+        collectedCodes: LinkedHashMap<String, VideoCodeEntity>,
+        collectedActresses: LinkedHashMap<String, ActressEntity>,
+        errors: MutableList<String>
+    ): String {
+        val starUrl = JavBusFetcher.toCanonicalStarUrl(star.starUrl)
+        val starHtml = fetchText(starUrl).fold(
+            onSuccess = { it },
+            onFailure = { err ->
+                errors += "演员页(${starUrl.removePrefix("https://").take(32)}): ${err.message}"
+                return ""
+            }
+        )
+
+        val pageCanonical = JavBusFetcher.extractCanonicalActressName(starHtml, starUrl)
+        val canonicalName = pageCanonical.ifBlank { star.name }.ifBlank { searchTerm }
+
+        // Remember bidirectional aliases immediately (original Chinese/English query <-> canonical Japanese name)
+        resolver.rememberAlias(originalQuery, canonicalName, searchTerm, star.name)
+
+        val movies = JavBusFetcher.parseMoviesFromHtml(starHtml, starUrl, canonicalName)
+        for (m in movies) {
+            collectedCodes.putIfAbsent(m.code, m)
+        }
+
+        if (movies.isEmpty()) {
+            parseRegexFallback(starHtml, canonicalName, starUrl, collectedCodes)
+        }
+
+        if (collectedCodes.isNotEmpty() || canonicalName.isNotBlank()) {
+            val aliasNote = buildAliasNote(canonicalName, originalQuery)
+            collectedActresses.putIfAbsent(
+                canonicalName,
+                ActressEntity(
+                    name = canonicalName,
+                    tags = "",
+                    notes = aliasNote,
+                    avatarUrl = star.avatarUrl,
+                    sourceSite = starUrl,
+                    isAmateur = false
+                )
+            )
+        }
+        return if (collectedCodes.isNotEmpty()) canonicalName else ""
+    }
+
+    private fun pickBestStar(stars: List<ParsedStar>, searchTerm: String, originalQuery: String): ParsedStar? {
+        if (stars.isEmpty()) return null
+        val targetFolded = ScriptConverter.foldForMatch(searchTerm)
+        val origFolded = ScriptConverter.foldForMatch(originalQuery)
+        val swappedFolded = ScriptConverter.swapTwoWordOrder(searchTerm)?.let { ScriptConverter.foldForMatch(it) }
+
+        return stars.firstOrNull { s ->
+            val nf = ScriptConverter.foldForMatch(s.name)
+            nf == targetFolded || nf == origFolded || (swappedFolded != null && nf == swappedFolded)
+        } ?: stars.firstOrNull { s ->
+            val nf = ScriptConverter.foldForMatch(s.name)
+            nf.contains(targetFolded) || targetFolded.contains(nf)
+        } ?: stars.first()
+    }
+
+    private fun buildAliasNote(canonicalName: String, originalQuery: String): String {
+        val extras = LinkedHashSet<String>()
+        if (ScriptConverter.foldForMatch(originalQuery) != ScriptConverter.foldForMatch(canonicalName)) {
+            extras += originalQuery.trim()
+        }
+        val dictAliases = resolver.getDisplayAliases(canonicalName)
+        if (dictAliases.isNotBlank()) {
+            dictAliases.split(" / ").map { it.trim() }.filter { it.isNotEmpty() }.forEach { extras += it }
+        }
+        return if (extras.isNotEmpty()) {
+            "别名: ${extras.take(3).joinToString(" / ")} · 检索自动收录"
+        } else {
+            "检索自动收录"
+        }
+    }
+
+    private fun searchBackups(
+        queryForEndpoint: String,
+        terms: Set<String>,
+        compactCode: String,
+        collectedCodes: LinkedHashMap<String, VideoCodeEntity>,
+        collectedActresses: LinkedHashMap<String, ActressEntity>,
+        errors: MutableList<String>
+    ) {
+        val encoded = URLEncoder.encode(queryForEndpoint, "UTF-8")
+        for (base in backupEndpoints) {
+            val target = if (base.endsWith("stats.json")) base else "$base$encoded"
+            fetchText(target).fold(
+                onSuccess = { body ->
+                    val trimmed = body.trimStart()
+                    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                        parseJsonFallback(
+                            raw = body,
+                            terms = terms,
+                            compactCode = compactCode,
+                            outCodes = collectedCodes,
+                            outActresses = collectedActresses
+                        )
+                    } else {
+                        parseMoviePage(body, queryForEndpoint, target, collectedCodes, collectedActresses, fallbackActress = queryForEndpoint)
+                    }
+                },
+                onFailure = { err ->
+                    errors += "备用(${base.removePrefix("https://").take(26)}): ${err.message}"
+                }
+            )
+            if (collectedCodes.isNotEmpty() || collectedActresses.isNotEmpty()) break
+        }
     }
 
     private fun parseJsonFallback(
@@ -204,6 +441,8 @@ class OnlineSearchClient(private val context: Context) {
             ?: root?.optJSONArray("items")
             ?: runCatching { JSONArray(raw) }.getOrNull()
 
+        val foldedTerms = terms.map { ScriptConverter.foldForMatch(it) }.filter { it.isNotEmpty() }.toSet()
+
         if (codeArr != null) {
             for (i in 0 until codeArr.length()) {
                 val obj = codeArr.optJSONObject(i) ?: continue
@@ -211,8 +450,8 @@ class OnlineSearchClient(private val context: Context) {
                 val title = obj.optString("title").trim()
                 val actress = obj.optString("actressName").trim()
                 val category = obj.optString("category").trim()
-                val hay = "$code $title $actress $category".lowercase()
-                val matched = terms.any { hay.contains(it) } ||
+                val hay = ScriptConverter.foldForMatch("$code $title $actress $category")
+                val matched = foldedTerms.any { hay.contains(it) } ||
                     (compactCode.isNotEmpty() && code.replace("-", "").contains(compactCode))
                 if (matched && code.isNotBlank()) {
                     outCodes[code] = VideoCodeEntity(
@@ -234,8 +473,8 @@ class OnlineSearchClient(private val context: Context) {
             val name = obj.optString("name").trim()
             val tags = obj.optString("tags").trim()
             val notes = obj.optString("notes").trim()
-            val hay = "$name $tags $notes".lowercase()
-            if (name.isNotBlank() && terms.any { hay.contains(it) }) {
+            val hay = ScriptConverter.foldForMatch("$name $tags $notes")
+            if (name.isNotBlank() && foldedTerms.any { hay.contains(it) }) {
                 outActresses[name] = ActressEntity(
                     id = obj.optLong("id", 0L),
                     name = name,
@@ -249,45 +488,54 @@ class OnlineSearchClient(private val context: Context) {
         }
     }
 
-    private fun parseHtmlFallback(
+    private fun parseMoviePage(
         html: String,
-        q: String,
+        originalQuery: String,
         sourceUrl: String,
         outCodes: LinkedHashMap<String, VideoCodeEntity>,
-        outActresses: LinkedHashMap<String, ActressEntity>
+        outActresses: LinkedHashMap<String, ActressEntity>,
+        fallbackActress: String
     ) {
         if (html.contains("404 Not Found", ignoreCase = true) && !html.contains("<title>", ignoreCase = true)) {
             return
         }
-        val regex = Regex("\\b([A-Z]{2,6}-\\d{2,5})\\b")
-        val matches = regex.findAll(html.uppercase())
-            .map { it.groupValues[1] }
-            .distinct()
-            .take(30)
-            .toList()
 
-        for (code in matches) {
-            outCodes.putIfAbsent(
-                code,
-                VideoCodeEntity(
-                    code = code,
-                    title = "$q · $code",
-                    actressName = q,
-                    category = "",
-                    coverUrl = "",
-                    detailUrl = sourceUrl,
-                    sourceSite = sourceUrl
+        // First try structured DOM parsing via JavBusFetcher (preserves real covers, titles, and detail URLs!)
+        val parsed = runCatching {
+            JavBusFetcher.parseMoviesFromHtml(html, sourceUrl, fallbackActress)
+        }.getOrDefault(emptyList())
+
+        if (parsed.isNotEmpty()) {
+            for (item in parsed) {
+                outCodes.putIfAbsent(item.code, item)
+            }
+            val actressName = fallbackActress.ifBlank { parsed.firstOrNull()?.actressName.orEmpty() }
+            if (actressName.isNotBlank() && actressName != "未知女优" && !ScriptConverter.isJavCode(actressName)) {
+                outActresses.putIfAbsent(
+                    actressName,
+                    ActressEntity(
+                        name = actressName,
+                        tags = "",
+                        notes = buildAliasNote(actressName, originalQuery),
+                        avatarUrl = parsed.firstOrNull()?.coverUrl.orEmpty(),
+                        sourceSite = sourceUrl,
+                        isAmateur = false
+                    )
                 )
-            )
+            }
+            return
         }
 
-        if (matches.isNotEmpty() && q.isNotBlank()) {
+        // Fallback to noise-filtered regex extraction if DOM selectors didn't match
+        val actressLabel = fallbackActress.ifBlank { originalQuery }
+        val added = parseRegexFallback(html, actressLabel, sourceUrl, outCodes)
+        if (added > 0 && actressLabel.isNotBlank() && !ScriptConverter.isJavCode(actressLabel)) {
             outActresses.putIfAbsent(
-                q,
+                actressLabel,
                 ActressEntity(
-                    name = q,
+                    name = actressLabel,
                     tags = "",
-                    notes = "检索自动收录",
+                    notes = buildAliasNote(actressLabel, originalQuery),
                     avatarUrl = "",
                     sourceSite = sourceUrl,
                     isAmateur = false
@@ -296,19 +544,67 @@ class OnlineSearchClient(private val context: Context) {
         }
     }
 
+    private fun parseRegexFallback(
+        html: String,
+        actressLabel: String,
+        sourceUrl: String,
+        outCodes: LinkedHashMap<String, VideoCodeEntity>
+    ): Int {
+        // Strip script/style blocks before regex scanning to avoid CSS/JS false positives
+        val stripped = html
+            .replace(Regex("""<script\b[^>]*>[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<style\b[^>]*>[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<[^>]+>"""), " ")
+
+        val regex = Regex("""\b([A-Z]{2,6}-\d{2,5})\b""")
+        val matches = regex.findAll(stripped.uppercase())
+            .map { it.groupValues[1] }
+            .filter { JavBusFetcher.isLikelyJavCode(it) }
+            .distinct()
+            .take(30)
+            .toList()
+
+        var added = 0
+        for (code in matches) {
+            if (outCodes.putIfAbsent(
+                    code,
+                    VideoCodeEntity(
+                        code = code,
+                        title = if (actressLabel.isNotBlank()) "$actressLabel · $code" else code,
+                        actressName = actressLabel,
+                        category = "",
+                        coverUrl = "",
+                        detailUrl = sourceUrl,
+                        sourceSite = sourceUrl
+                    )
+                ) == null
+            ) {
+                added++
+            }
+        }
+        return added
+    }
+
     private fun fetchText(urlStr: String): Result<String> = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 10000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
             setRequestProperty("Accept", "application/json,text/html,*/*")
+            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7")
         }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 429) error("上游限流 (429)")
             if (code !in 200..299) error("HTTP $code")
+            if (text.contains("error code: 1015", ignoreCase = true)) error("上游限流 (1015)")
             text
         } finally {
             conn.disconnect()

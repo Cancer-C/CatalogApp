@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.avcatalog.data.ActressCandidate
 import com.example.avcatalog.data.ActressEntity
+import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.OnlineSearchClient
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
@@ -78,6 +79,7 @@ fun FetchStarDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val searchClient = remember(context) { OnlineSearchClient(context) }
+    val nameResolver = remember(context) { ActressNameResolver.getInstance(context) }
     val initialTemplate = remember(searchClient) { searchClient.loadTemplate() }
 
     var searchModeName by rememberSaveable { mutableStateOf(SearchMode.LOCAL.name) }
@@ -110,19 +112,24 @@ fun FetchStarDialog(
 
     val localHits by remember(actress, onlyAmateur, tagFilter, localActresses, localCodes) {
         derivedStateOf {
-            val q = actress.trim().lowercase()
-            val tagQ = tagFilter.trim().lowercase()
+            val matcher = nameResolver.buildLocalMatcher(actress)
+            val tagMatcher = nameResolver.buildLocalMatcher(tagFilter)
 
             val matchedActresses = localActresses.asSequence()
                 .filter { e ->
                     if (onlyAmateur && !e.isAmateur) return@filter false
-                    if (tagQ.isNotEmpty() && !e.tags.lowercase().contains(tagQ)) return@filter false
-                    q.isEmpty() || e.name.lowercase().contains(q) || e.tags.lowercase().contains(q) || e.notes.lowercase().contains(q)
+                    if (tagFilter.isNotBlank() && !tagMatcher(arrayOf(e.tags))) return@filter false
+                    matcher(arrayOf(e.name, e.tags, e.notes))
                 }
                 .map { e ->
+                    val aliasHint = nameResolver.getDisplayAliases(e.name)
                     LocalHit(
                         title = e.name,
-                        subtitle = listOfNotNull(if (e.isAmateur) "素人" else "女优", e.tags.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        subtitle = listOfNotNull(
+                            aliasHint.takeIf { it.isNotBlank() },
+                            if (e.isAmateur) "素人" else "女优",
+                            e.tags.takeIf { it.isNotBlank() }
+                        ).joinToString(" · "),
                         actressName = e.name,
                         targetUrl = e.sourceSite,
                         imageUrl = e.avatarUrl
@@ -132,8 +139,8 @@ fun FetchStarDialog(
             val matchedCodes = localCodes.asSequence()
                 .filter { e ->
                     if (onlyAmateur) return@filter false
-                    if (tagQ.isNotEmpty() && !e.category.lowercase().contains(tagQ)) return@filter false
-                    q.isEmpty() || e.code.lowercase().contains(q) || e.actressName.lowercase().contains(q) || e.title.lowercase().contains(q)
+                    if (tagFilter.isNotBlank() && !tagMatcher(arrayOf(e.category))) return@filter false
+                    matcher(arrayOf(e.code, e.actressName, e.title, e.category))
                 }
                 .map { e ->
                     LocalHit(

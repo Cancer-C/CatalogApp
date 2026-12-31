@@ -1,0 +1,152 @@
+package com.example.avcatalog.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+
+class ActressNameResolverTest {
+
+    private lateinit var engine: ActressNameEngine
+
+    @Before
+    fun setUp() {
+        val assetCandidates = listOf(
+            File("src/main/assets/actress_aliases.json"),
+            File("app/src/main/assets/actress_aliases.json")
+        )
+        val jsonFile = assetCandidates.firstOrNull { it.exists() }
+            ?: error("Could not locate actress_aliases.json")
+        val entries = ActressNameEngine.parseEntriesFromJson(jsonFile.readText(Charsets.UTF_8))
+        assertTrue("Expected rich dictionary (>300 entries), got ${entries.size}", entries.size > 300)
+        engine = ActressNameEngine(entries)
+    }
+
+    @Test
+    fun resolveSimplifiedChineseToJapanese() {
+        assertEquals("桜空もも", engine.resolveLocal("樱空桃").canonicalJapanese)
+        assertEquals("三上悠亜", engine.resolveLocal("三上悠亚").canonicalJapanese)
+        assertEquals("深田えいみ", engine.resolveLocal("深田咏美").canonicalJapanese)
+        assertEquals("波多野結衣", engine.resolveLocal("波多野结衣").canonicalJapanese)
+        assertEquals("河北彩伽", engine.resolveLocal("河北彩花").canonicalJapanese)
+        assertEquals("明里つむぎ", engine.resolveLocal("明里紬").canonicalJapanese)
+        assertEquals("瀬戸環奈", engine.resolveLocal("濑户环奈").canonicalJapanese)
+        assertEquals("大橋未久", engine.resolveLocal("大桥未久").canonicalJapanese)
+        assertTrue("楓カレン" in engine.resolveLocal("枫花恋").japaneseCandidates)
+        assertTrue("楓カレン" in engine.resolveLocal("枫可怜").japaneseCandidates)
+        assertTrue("橋本ありな" in engine.resolveLocal("桥本有菜").japaneseCandidates)
+        assertTrue("新ありな" in engine.resolveLocal("桥本有菜").japaneseCandidates)
+        assertTrue("安齋らら" in engine.resolveLocal("安斋拉拉").japaneseCandidates)
+        assertTrue("安齋らら" in engine.resolveLocal("宇都宫紫苑").japaneseCandidates)
+    }
+
+    @Test
+    fun resolveTraditionalChineseToJapanese() {
+        assertEquals("桜空もも", engine.resolveLocal("櫻空桃").canonicalJapanese)
+        assertEquals("三上悠亜", engine.resolveLocal("三上悠亞").canonicalJapanese)
+        assertEquals("深田えいみ", engine.resolveLocal("深田詠美").canonicalJapanese)
+        assertEquals("瀬戸環奈", engine.resolveLocal("瀨戶環奈").canonicalJapanese)
+        assertEquals("大橋未久", engine.resolveLocal("大橋未久").canonicalJapanese)
+    }
+
+    @Test
+    fun resolveEnglishAndReversedRomajiToJapanese() {
+        assertEquals("桜空もも", engine.resolveLocal("Momo Sakura").canonicalJapanese)
+        assertEquals("桜空もも", engine.resolveLocal("Sakura Momo").canonicalJapanese)
+        assertEquals("桜空もも", engine.resolveLocal("momo sakura").canonicalJapanese)
+        assertEquals("三上悠亜", engine.resolveLocal("Yua Mikami").canonicalJapanese)
+        assertEquals("三上悠亜", engine.resolveLocal("Mikami Yua").canonicalJapanese)
+        assertEquals("波多野結衣", engine.resolveLocal("Yui Hatano").canonicalJapanese)
+        assertEquals("波多野結衣", engine.resolveLocal("Hatano Yui").canonicalJapanese)
+        assertEquals("深田えいみ", engine.resolveLocal("Eimi Fukada").canonicalJapanese)
+        assertEquals("河北彩伽", engine.resolveLocal("Saika Kawakita").canonicalJapanese)
+        assertEquals("大橋未久", engine.resolveLocal("Miku Ohashi").canonicalJapanese)
+        assertEquals("大橋未久", engine.resolveLocal("Miku Oohashi").canonicalJapanese)
+        assertEquals("伊藤舞雪", engine.resolveLocal("Mayuki Itou").canonicalJapanese)
+        assertEquals("蒼井そら", engine.resolveLocal("Sola Aoi").canonicalJapanese)
+        assertEquals("蒼井そら", engine.resolveLocal("Sora Aoi").canonicalJapanese)
+        assertTrue("メロディー・雛・マークス" in engine.resolveLocal("Melody Marks").japaneseCandidates)
+    }
+
+    @Test
+    fun nonDictionaryChineseScriptConversionToShinjitaiAndTraditional() {
+        val resolved = engine.resolveLocal("樱井泽广")
+        assertFalse(resolved.matchedInDictionary)
+        assertTrue("桜井沢広" in resolved.japaneseCandidates)
+        assertTrue("櫻井澤廣" in resolved.japaneseCandidates)
+
+        assertEquals("黒川恵", ScriptConverter.toJapaneseKanji("黑川惠"))
+        assertEquals("浜崎実栄", ScriptConverter.toJapaneseKanji("滨崎实荣"))
+        assertEquals("渡辺遥", ScriptConverter.toJapaneseKanji("渡边遥"))
+    }
+
+    @Test
+    fun romajiToKanaFallbackWorks() {
+        assertEquals("つぼみ", ScriptConverter.romajiToHiragana("tsubomi"))
+        assertEquals("うんぱい", ScriptConverter.romajiToHiragana("unpai"))
+        assertEquals("さくら", ScriptConverter.romajiToHiragana("sakura"))
+        assertEquals("カレン", ScriptConverter.hiraganaToKatakana(ScriptConverter.romajiToHiragana("karen")!!))
+    }
+
+    @Test
+    fun localMatcherMatchesAcrossChineseEnglishJapaneseAndDynamicAliases() {
+        // DB has Japanese "桜空もも", user searches Chinese or English
+        val zhMatcher = engine.buildLocalMatcher("樱空桃")
+        assertTrue(zhMatcher(arrayOf("IPZZ-965", "桜空もも", "桜空もも 新作")))
+
+        val enMatcher = engine.buildLocalMatcher("Momo Sakura")
+        assertTrue(enMatcher(arrayOf("IPZZ-965", "桜空もも", "桜空もも 新作")))
+
+        val revEnMatcher = engine.buildLocalMatcher("Sakura Momo")
+        assertTrue(revEnMatcher(arrayOf("IPZZ-965", "桜空もも", "桜空もも 新作")))
+
+        // DB has Simplified "波多野结衣" (from stats.json), user searches English or Traditional
+        assertTrue(engine.buildLocalMatcher("Yui Hatano")(arrayOf("AFHL-006", "波多野结衣", "")))
+        assertTrue(engine.buildLocalMatcher("波多野結衣")(arrayOf("AFHL-006", "波多野结衣", "")))
+
+        // DB has Simplified "大桥未久", user searches English or Traditional
+        assertTrue(engine.buildLocalMatcher("Miku Ohashi")(arrayOf("MIDE-007", "大桥未久", "")))
+        assertTrue(engine.buildLocalMatcher("大橋未久")(arrayOf("MIDE-007", "大桥未久", "")))
+
+        // Dynamic runtime alias for any newly discovered actress
+        engine.rememberAlias("测试新女优", "テスト新女優", "Test Newstar")
+        assertTrue(engine.buildLocalMatcher("测试新女优")(arrayOf("TEST-001", "テスト新女優", "")))
+        assertTrue(engine.buildLocalMatcher("Test Newstar")(arrayOf("TEST-001", "テスト新女優", "")))
+        assertTrue(engine.buildLocalMatcher("Newstar Test")(arrayOf("TEST-001", "テスト新女優", "")))
+    }
+
+    @Test
+    fun javBusFetcherFiltersNoiseCodesAndNormalizesEnglishStarUrls() {
+        assertFalse(JavBusFetcher.isLikelyJavCode("XS-12"))
+        assertFalse(JavBusFetcher.isLikelyJavCode("MD-12"))
+        assertFalse(JavBusFetcher.isLikelyJavCode("UTF-8"))
+        assertTrue(JavBusFetcher.isLikelyJavCode("IPZZ-965"))
+        assertTrue(JavBusFetcher.isLikelyJavCode("MIRD-284"))
+        assertTrue(JavBusFetcher.isLikelyJavCode("MIMK-200"))
+        assertTrue(JavBusFetcher.isLikelyJavCode("HEYZO-0783"))
+
+        assertEquals(
+            "https://av.xuchen520.vip/star/r7y",
+            JavBusFetcher.toCanonicalStarUrl("https://av.xuchen520.vip/en/star/r7y")
+        )
+        assertEquals(
+            "https://av.xuchen520.vip/uncensored/star/78i",
+            JavBusFetcher.toCanonicalStarUrl("https://av.xuchen520.vip/en/uncensored/star/78i")
+        )
+
+        val starSearchHtml = """
+            <html><body>
+              <a class="avatar-box text-center" href="https://av.xuchen520.vip/en/star/r7y">
+                <div class="photo-frame"><img src="https://av.xuchen520.vip/pics/actress/r7y_a.jpg" title="Momo Sakura"></div>
+                <div class="photo-info"><span>Momo Sakura</span></div>
+              </a>
+            </body></html>
+        """.trimIndent()
+        val stars = JavBusFetcher.parseStarsFromHtml(starSearchHtml, "https://av.xuchen520.vip/en/searchstar/Momo+Sakura")
+        assertEquals(1, stars.size)
+        assertEquals("Momo Sakura", stars[0].name)
+        assertEquals("https://av.xuchen520.vip/star/r7y", stars[0].starUrl)
+    }
+}
