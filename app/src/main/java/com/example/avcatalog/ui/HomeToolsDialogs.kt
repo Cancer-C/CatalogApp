@@ -1149,8 +1149,6 @@ fun MagnetSearchDialog(
                                         val willPause = !isVideoPaused
                                         isVideoPaused = willPause
                                         runVideoJs("if(v.paused){v.play();}else{v.pause();}")
-                                        seekHint = if (willPause) "⏸ 已暫停" else "▶ 繼續播放"
-                                        seekHintTick++
                                         showHud = true
                                         hudInteractionTick++
                                     } else {
@@ -1163,20 +1161,18 @@ fun MagnetSearchDialog(
                                     when {
                                         offset.x < third -> {
                                             runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-30)")
-                                            seekHint = "⏪ 快退 30 秒"
+                                            seekHint = "-30s"
                                             seekHintTick++
                                         }
                                         offset.x > third * 2f -> {
                                             runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+30)")
-                                            seekHint = "⏩ 快進 30 秒"
+                                            seekHint = "+30s"
                                             seekHintTick++
                                         }
                                         else -> {
                                             val willPause = !isVideoPaused
                                             isVideoPaused = willPause
                                             runVideoJs("if(v.paused){v.play();}else{v.pause();}")
-                                            seekHint = if (willPause) "⏸ 已暫停" else "▶ 繼續播放"
-                                            seekHintTick++
                                             showHud = true
                                             hudInteractionTick++
                                         }
@@ -1188,8 +1184,8 @@ fun MagnetSearchDialog(
 
                 if (seekHint.isNotBlank()) {
                     val hintAlign = when {
-                        seekHint.startsWith("⏪") -> Alignment.CenterStart
-                        seekHint.startsWith("⏩") -> Alignment.CenterEnd
+                        seekHint.startsWith("-") -> Alignment.CenterStart
+                        seekHint.startsWith("+") -> Alignment.CenterEnd
                         else -> Alignment.Center
                     }
                     Box(
@@ -1197,8 +1193,8 @@ fun MagnetSearchDialog(
                             .align(hintAlign)
                             .padding(horizontal = 42.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xAA000000))
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .background(Color(0x99000000))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = seekHint,

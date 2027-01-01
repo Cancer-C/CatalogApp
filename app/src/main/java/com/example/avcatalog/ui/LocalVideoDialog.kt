@@ -2,27 +2,41 @@ package com.example.avcatalog.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Rational
 import android.util.Size
-import android.widget.VideoView
+import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,16 +55,36 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,17 +93,20 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,8 +116,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +135,18 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,8 +155,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
-private val LocalVideoBlue = Color(0xFF1976D2)
+private val LocalVideoBlue = Color(0xFF2196F3)
 private val LocalVideoBg = Color(0xFFFFFFFF)
 private val LocalVideoSurface = Color(0xFFF5F6F8)
 private val LocalVideoBorder = Color(0xFFE5E7EB)
@@ -113,6 +165,9 @@ private val LocalVideoTextPrimary = Color(0xFF1F2329)
 private val LocalVideoTextSecondary = Color(0xFF6B7280)
 
 private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "flv", "wmv", "3gp")
+private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+
+private const val HISTORY_PREFS = "local_player_history"
 
 data class LocalVideoItem(
     val id: String,
@@ -124,6 +179,55 @@ data class LocalVideoItem(
     val folderName: String,
     val isOfflineDownload: Boolean
 )
+
+private data class PlaybackHistoryEntry(
+    val positionMs: Long,
+    val durationMs: Long,
+    val lastPlayedMs: Long
+)
+
+private object LocalPlaybackHistoryStore {
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+
+    fun save(context: Context, key: String, positionMs: Long, durationMs: Long) {
+        if (key.isBlank() || positionMs < 1_000L) return
+        val safePos = if (durationMs > 5_000L && positionMs >= durationMs - 3_000L) 0L else positionMs
+        prefs(context).edit()
+            .putString(key, "$safePos|$durationMs|${System.currentTimeMillis()}")
+            .apply()
+    }
+
+    fun get(context: Context, key: String): PlaybackHistoryEntry? {
+        val raw = prefs(context).getString(key, null) ?: return null
+        val parts = raw.split("|")
+        if (parts.size < 3) return null
+        val pos = parts[0].toLongOrNull() ?: 0L
+        val dur = parts[1].toLongOrNull() ?: 0L
+        val ts = parts[2].toLongOrNull() ?: 0L
+        return PlaybackHistoryEntry(pos, dur, ts)
+    }
+
+    fun getAll(context: Context): Map<String, PlaybackHistoryEntry> {
+        val out = mutableMapOf<String, PlaybackHistoryEntry>()
+        for ((k, v) in prefs(context).all) {
+            val raw = v as? String ?: continue
+            val parts = raw.split("|")
+            if (parts.size < 3) continue
+            val pos = parts[0].toLongOrNull() ?: 0L
+            val dur = parts[1].toLongOrNull() ?: 0L
+            val ts = parts[2].toLongOrNull() ?: 0L
+            out[k] = PlaybackHistoryEntry(pos, dur, ts)
+        }
+        return out
+    }
+}
+
+private enum class ResizeOption(val label: String, val mode: Int) {
+    FIT("适应", AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    ZOOM("填充", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    FILL("拉伸", AspectRatioFrameLayout.RESIZE_MODE_FILL)
+}
 
 private fun requiredVideoPermission(): String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -165,13 +269,33 @@ private fun formatDate(ms: Long): String {
     return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ms))
 }
 
+private fun buildColorFilterMatrix(
+    brightness: Float, // -0.5 .. +0.5
+    contrast: Float,   // 0.5 .. 1.8
+    saturation: Float  // 0.0 .. 2.0
+): ColorMatrix {
+    val satMatrix = ColorMatrix().apply { setSaturation(saturation) }
+    val scale = contrast
+    val translate = (brightness * 255f) + (1f - contrast) * 128f
+    val bcMatrix = ColorMatrix(
+        floatArrayOf(
+            scale, 0f, 0f, 0f, translate,
+            0f, scale, 0f, 0f, translate,
+            0f, 0f, scale, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    satMatrix.postConcat(bcMatrix)
+    return satMatrix
+}
+
 private suspend fun scanLocalVideos(
     context: Context,
     includeDeviceMedia: Boolean
 ): List<LocalVideoItem> = withContext(Dispatchers.IO) {
     val result = linkedMapOf<String, LocalVideoItem>()
 
-    // 1. Always scan app-specific offline download directories (no permission required)
+    // 1. App-specific offline download directories (no storage permission required)
     val appDirs = listOfNotNull(
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
         context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
@@ -206,7 +330,7 @@ private suspend fun scanLocalVideos(
             }
     }
 
-    // 2. If storage/media permission is granted, query MediaStore for all local & downloaded videos
+    // 2. Device MediaStore videos (requires READ_MEDIA_VIDEO / READ_EXTERNAL_STORAGE)
     if (includeDeviceMedia) {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
@@ -244,15 +368,13 @@ private suspend fun scanLocalVideos(
                     val isOffline = bucket.contains("download", ignoreCase = true) ||
                         relPath.contains("download", ignoreCase = true) ||
                         bucket.contains("catalog", ignoreCase = true) ||
-                        relPath.contains("catalog", ignoreCase = true) ||
-                        bucket.contains("av", ignoreCase = true)
+                        relPath.contains("catalog", ignoreCase = true)
                     val contentUri = ContentUris.withAppendedId(
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                         mediaId
                     )
-                    val key = contentUri.toString()
                     result.putIfAbsent(
-                        key,
+                        contentUri.toString(),
                         LocalVideoItem(
                             id = "ms_$mediaId",
                             title = displayName.substringBeforeLast('.').ifBlank { displayName },
@@ -303,14 +425,17 @@ fun LocalVideoDialog(
     var permissionGranted by remember { mutableStateOf(hasVideoPermission(context)) }
     var permissionRequested by remember { mutableStateOf(false) }
     var videos by remember { mutableStateOf<List<LocalVideoItem>>(emptyList()) }
+    var historyMap by remember { mutableStateOf<Map<String, PlaybackHistoryEntry>>(emptyMap()) }
     var isLoading by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("全部") }
-    var activeVideo by remember { mutableStateOf<LocalVideoItem?>(null) }
+    var activeQueue by remember { mutableStateOf<List<LocalVideoItem>>(emptyList()) }
+    var activeIndex by remember { mutableIntStateOf(-1) }
 
     val reloadVideos: (Boolean) -> Unit = { granted ->
         scope.launch {
             isLoading = true
+            historyMap = LocalPlaybackHistoryStore.getAll(context)
             videos = scanLocalVideos(context, includeDeviceMedia = granted)
             isLoading = false
         }
@@ -344,18 +469,20 @@ fun LocalVideoDialog(
                 )?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
                 }
-            }.getOrNull().orEmpty().substringBeforeLast('.').ifBlank { uri.lastPathSegment ?: "本地視頻" }
+            }.getOrNull().orEmpty().substringBeforeLast('.').ifBlank { uri.lastPathSegment ?: "Video" }
 
-            activeVideo = LocalVideoItem(
+            val picked = LocalVideoItem(
                 id = "picked_$uri",
                 title = displayTitle,
                 uri = uri,
                 durationMs = 0L,
                 sizeBytes = 0L,
                 modifiedMs = System.currentTimeMillis(),
-                folderName = "已選擇文件",
+                folderName = "已選文件",
                 isOfflineDownload = false
             )
+            activeQueue = listOf(picked)
+            activeIndex = 0
         }
     }
 
@@ -365,25 +492,35 @@ fun LocalVideoDialog(
         reloadVideos(granted)
     }
 
-    val filteredVideos = remember(videos, selectedFilter, searchQuery) {
+    val folderNames = remember(videos) {
+        videos.map { it.folderName }.filter { it.isNotBlank() }.distinct().take(12)
+    }
+
+    val filteredVideos = remember(videos, historyMap, selectedFilter, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.US)
-        videos.filter { item ->
-            val matchFilter = when (selectedFilter) {
-                "離線下載" -> item.isOfflineDownload
-                "本地視頻" -> !item.isOfflineDownload
-                else -> true
-            }
-            val matchQuery = q.isEmpty() ||
-                item.title.lowercase(Locale.US).contains(q) ||
-                item.folderName.lowercase(Locale.US).contains(q)
-            matchFilter && matchQuery
+        val base = when (selectedFilter) {
+            "離線下載" -> videos.filter { it.isOfflineDownload }
+            "歷史" -> videos
+                .filter { (historyMap[it.id]?.lastPlayedMs ?: 0L) > 0L }
+                .sortedByDescending { historyMap[it.id]?.lastPlayedMs ?: 0L }
+            "全部" -> videos
+            else -> videos.filter { it.folderName == selectedFilter }
+        }
+        if (q.isEmpty()) base else base.filter {
+            it.title.lowercase(Locale.US).contains(q) ||
+                it.folderName.lowercase(Locale.US).contains(q)
         }
     }
 
-    if (activeVideo != null) {
+    if (activeIndex in activeQueue.indices) {
         LocalVideoPlayerDialog(
-            video = activeVideo!!,
-            onDismiss = { activeVideo = null }
+            queue = activeQueue,
+            initialIndex = activeIndex,
+            onDismiss = {
+                historyMap = LocalPlaybackHistoryStore.getAll(context)
+                activeIndex = -1
+                activeQueue = emptyList()
+            }
         )
         return
     }
@@ -404,7 +541,6 @@ fun LocalVideoDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -412,7 +548,7 @@ fun LocalVideoDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = LocalVideoTextPrimary)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = LocalVideoTextPrimary)
                     }
                     Text(
                         text = "本地視頻",
@@ -422,19 +558,18 @@ fun LocalVideoDialog(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = { pickVideoLauncher.launch(arrayOf("video/*")) }) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "選擇文件", tint = LocalVideoBlue)
+                        Icon(Icons.Default.FolderOpen, contentDescription = "Pick", tint = LocalVideoBlue)
                     }
                     IconButton(onClick = {
                         val granted = hasVideoPermission(context)
                         permissionGranted = granted
                         reloadVideos(granted)
                     }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = LocalVideoTextSecondary)
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = LocalVideoTextSecondary)
                     }
                 }
                 HorizontalDivider(color = LocalVideoBorder, thickness = 0.5.dp)
 
-                // Permission banner when not granted
                 if (!permissionGranted) {
                     Surface(
                         color = Color(0xFFEFF6FF),
@@ -452,7 +587,7 @@ fun LocalVideoDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "授權後可自動掃描手機內的本地視頻與離線下載視頻；也可點右上角文件夾直接選擇單個視頻播放。",
+                                text = "授權後自動掃描本地視頻、文件夾與離線下載；也可點右上角文件夾直接選取播放。",
                                 fontSize = 12.sp,
                                 color = LocalVideoTextSecondary,
                                 lineHeight = 18.sp
@@ -478,7 +613,7 @@ fun LocalVideoDialog(
                                         },
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                     ) {
-                                        Text("前往系統設置", fontSize = 13.sp, color = LocalVideoBlue)
+                                        Text("系統設置", fontSize = 13.sp, color = LocalVideoBlue)
                                     }
                                 }
                             }
@@ -486,16 +621,15 @@ fun LocalVideoDialog(
                     }
                 }
 
-                // Search bar
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索視頻名稱或文件夾...", fontSize = 13.sp) },
+                    placeholder = { Text("搜索視頻或文件夾...", fontSize = 13.sp) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                             }
                         }
                     },
@@ -512,23 +646,35 @@ fun LocalVideoDialog(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
 
-                // Filter chips
-                val filters = listOf(
+                // Folder & category filter chips
+                val fixedChips = listOf(
                     "全部" to videos.size,
                     "離線下載" to videos.count { it.isOfflineDownload },
-                    "本地視頻" to videos.count { !it.isOfflineDownload }
+                    "歷史" to videos.count { (historyMap[it.id]?.lastPlayedMs ?: 0L) > 0L }
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    filters.forEach { (label, count) ->
+                    fixedChips.forEach { (label, count) ->
                         FilterChip(
                             selected = selectedFilter == label,
                             onClick = { selectedFilter = label },
                             label = { Text("$label ($count)", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFFE3F2FD),
+                                selectedLabelColor = LocalVideoBlue
+                            )
+                        )
+                    }
+                    folderNames.forEach { folder ->
+                        FilterChip(
+                            selected = selectedFilter == folder,
+                            onClick = { selectedFilter = folder },
+                            label = { Text(folder, fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Color(0xFFE3F2FD),
                                 selectedLabelColor = LocalVideoBlue
@@ -541,23 +687,14 @@ fun LocalVideoDialog(
 
                 when {
                     isLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(color = LocalVideoBlue, modifier = Modifier.size(30.dp))
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text("正在掃描本地與離線視頻...", fontSize = 13.sp, color = LocalVideoTextSecondary)
-                            }
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = LocalVideoBlue, modifier = Modifier.size(30.dp))
                         }
                     }
 
                     filteredVideos.isEmpty() -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp),
+                            modifier = Modifier.fillMaxSize().padding(32.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -569,7 +706,7 @@ fun LocalVideoDialog(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = if (!permissionGranted) "授權後可查看所有本地視頻" else "暫未找到匹配的視頻",
+                                    text = if (!permissionGranted) "授權後查看本地視頻" else "暫無匹配視頻",
                                     fontSize = 14.sp,
                                     color = LocalVideoTextSecondary
                                 )
@@ -589,10 +726,14 @@ fun LocalVideoDialog(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(filteredVideos, key = { it.id }) { item ->
+                            itemsIndexed(filteredVideos, key = { _, it -> it.id }) { idx, item ->
                                 LocalVideoRow(
                                     item = item,
-                                    onClick = { activeVideo = item }
+                                    history = historyMap[item.id],
+                                    onClick = {
+                                        activeQueue = filteredVideos
+                                        activeIndex = idx
+                                    }
                                 )
                             }
                         }
@@ -606,6 +747,7 @@ fun LocalVideoDialog(
 @Composable
 private fun LocalVideoRow(
     item: LocalVideoItem,
+    history: PlaybackHistoryEntry?,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -626,8 +768,8 @@ private fun LocalVideoRow(
     ) {
         Box(
             modifier = Modifier
-                .width(120.dp)
-                .height(74.dp)
+                .width(124.dp)
+                .height(76.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF1E293B)),
             contentAlignment = Alignment.Center
@@ -683,6 +825,20 @@ private fun LocalVideoRow(
                     )
                 }
             }
+
+            // Resume progress bar
+            if (history != null && history.positionMs > 0L && history.durationMs > 0L) {
+                val frac = (history.positionMs.toFloat() / history.durationMs.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    color = LocalVideoBlue,
+                    trackColor = Color(0x55FFFFFF),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -716,27 +872,85 @@ private fun LocalVideoRow(
     }
 }
 
+private enum class PanelType { NONE, SPEED, FILTER, QUEUE, TRACKS }
+
+@OptIn(UnstableApi::class)
 @Composable
 private fun LocalVideoPlayerDialog(
-    video: LocalVideoItem,
+    queue: List<LocalVideoItem>,
+    initialIndex: Int,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context as? Activity }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))) }
+    val currentVideo = queue[currentIndex]
 
     var isFullscreen by remember { mutableStateOf(false) }
-    var isPaused by remember { mutableStateOf(false) }
+    var isLocked by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
-    var totalDurationMs by remember { mutableLongStateOf(video.durationMs.coerceAtLeast(0L)) }
+    var totalDurationMs by remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(0L)) }
     var isScrubbing by remember { mutableStateOf(false) }
-    var scrubProgress by remember { mutableStateOf(0f) }
-    var showHud by remember { mutableStateOf(true) }
-    var hudInteractionTick by remember { mutableIntStateOf(0) }
-    var seekHint by remember { mutableStateOf("") }
-    var seekHintTick by remember { mutableIntStateOf(0) }
+    var scrubProgress by remember { mutableFloatStateOf(0f) }
+
+    var showControls by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var activePanel by remember { mutableStateOf(PanelType.NONE) }
+
+    // Playback options
+    var resizeOption by remember { mutableStateOf(ResizeOption.FIT) }
+    var speed by remember { mutableFloatStateOf(1.0f) }
+    var isMirrored by remember { mutableStateOf(false) }
+    var filterBrightness by remember { mutableFloatStateOf(0f) }   // -0.4 .. +0.4
+    var filterContrast by remember { mutableFloatStateOf(1f) }     // 0.6 .. 1.8
+    var filterSaturation by remember { mutableFloatStateOf(1f) }   // 0.0 .. 2.0
+    var subtitleUri by remember { mutableStateOf<Uri?>(null) }
+
+    // Tracks
+    var availableTracks by remember { mutableStateOf<Tracks?>(null) }
+
+    // Minimal non-text feedback indicators (NO Chinese text!)
+    var gestureMode by remember { mutableStateOf("") } // "brightness" | "volume" | "seek" | ""
+    var gestureFraction by remember { mutableFloatStateOf(0f) }
+    var gestureSeekMs by remember { mutableLongStateOf(0L) }
+    var doubleTapSide by remember { mutableIntStateOf(0) } // -1 left, 1 right, 0 none
+    var doubleTapTick by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf("") }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    var currentBrightness by remember {
+        mutableFloatStateOf(
+            activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+        )
+    }
+
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            playWhenReady = true
+        }
+    }
+
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    val subtitlePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            subtitleUri = uri
+        }
+    }
 
     val setSystemBarsHidden: (Boolean) -> Unit = { hide ->
         activity?.window?.let { window ->
@@ -751,6 +965,43 @@ private fun LocalVideoPlayerDialog(
         }
     }
 
+    // Load video + resume position + optional external subtitle
+    LaunchedEffect(currentVideo.id, subtitleUri) {
+        errorMessage = ""
+        val builder = MediaItem.Builder().setUri(currentVideo.uri)
+        subtitleUri?.let { sub ->
+            val mime = if (sub.toString().lowercase(Locale.US).endsWith(".vtt")) {
+                MimeTypes.TEXT_VTT
+            } else {
+                MimeTypes.APPLICATION_SUBRIP
+            }
+            builder.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(sub)
+                        .setMimeType(mime)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                )
+            )
+        }
+        val prevPos = player.currentPosition
+        player.setMediaItem(builder.build())
+        val saved = LocalPlaybackHistoryStore.get(context, currentVideo.id)
+        val startPos = when {
+            subtitleUri != null && prevPos > 0L -> prevPos
+            saved != null && saved.positionMs > 1_000L -> saved.positionMs
+            else -> 0L
+        }
+        if (startPos > 0L) player.seekTo(startPos)
+        player.playbackParameters = PlaybackParameters(speed)
+        player.prepare()
+        player.play()
+    }
+
+    LaunchedEffect(speed) {
+        player.playbackParameters = PlaybackParameters(speed)
+    }
+
     LaunchedEffect(isFullscreen) {
         if (isFullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -761,89 +1012,148 @@ private fun LocalVideoPlayerDialog(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            setSystemBarsHidden(false)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            runCatching { videoViewRef?.stopPlayback() }
+    // Apply color filter matrix to PlayerView (API 31+ RenderEffect on TextureView)
+    LaunchedEffect(playerViewRef, filterBrightness, filterContrast, filterSaturation) {
+        val pv = playerViewRef ?: return@LaunchedEffect
+        val isNeutral = abs(filterBrightness) < 0.01f &&
+            abs(filterContrast - 1f) < 0.01f &&
+            abs(filterSaturation - 1f) < 0.01f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pv.videoSurfaceView?.setRenderEffect(
+                if (isNeutral) null
+                else RenderEffect.createColorFilterEffect(
+                    ColorMatrixColorFilter(
+                        buildColorFilterMatrix(filterBrightness, filterContrast, filterSaturation)
+                    )
+                )
+            )
         }
     }
 
-    // Periodically poll VideoView playback position
-    LaunchedEffect(videoViewRef) {
-        while (true) {
-            val vv = videoViewRef
-            if (vv != null && !isScrubbing) {
-                runCatching {
-                    val dur = vv.duration.toLong()
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) {
+                    val dur = player.duration
                     if (dur > 0L) totalDurationMs = dur
-                    val pos = vv.currentPosition.toLong()
-                    if (pos >= 0L) currentPosMs = pos
-                    isPaused = !vv.isPlaying
+                }
+                if (state == Player.STATE_ENDED) {
+                    LocalPlaybackHistoryStore.save(context, currentVideo.id, 0L, totalDurationMs)
+                    if (currentIndex < queue.lastIndex) {
+                        subtitleUri = null
+                        currentIndex++
+                    } else {
+                        showControls = true
+                    }
                 }
             }
-            delay(500L)
+
+            override fun onTracksChanged(tracks: Tracks) {
+                availableTracks = tracks
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                errorMessage = "Playback error (${error.errorCodeName})"
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            LocalPlaybackHistoryStore.save(context, currentVideo.id, player.currentPosition, totalDurationMs)
+            player.removeListener(listener)
+            player.release()
+            setSystemBarsHidden(false)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // Auto-hide transient seek/play toast
-    LaunchedEffect(seekHintTick) {
-        if (seekHint.isNotBlank()) {
-            delay(900L)
-            seekHint = ""
+    // Periodic progress polling + checkpoint save
+    LaunchedEffect(player, currentVideo.id) {
+        var ticks = 0
+        while (true) {
+            if (!isScrubbing) {
+                val dur = player.duration
+                if (dur > 0L) totalDurationMs = dur
+                val pos = player.currentPosition
+                if (pos >= 0L) currentPosMs = pos
+            }
+            ticks++
+            if (ticks % 10 == 0 && player.isPlaying) {
+                LocalPlaybackHistoryStore.save(context, currentVideo.id, player.currentPosition, totalDurationMs)
+            }
+            delay(400L)
         }
     }
 
-    // Auto-hide top bar in fullscreen after idle
-    LaunchedEffect(isFullscreen, showHud, hudInteractionTick) {
-        if (isFullscreen && showHud) {
-            delay(3500L)
-            showHud = false
+    // Auto-hide controls
+    LaunchedEffect(showControls, isPlaying, activePanel, isLocked, interactionTick) {
+        if (showControls && isPlaying && activePanel == PanelType.NONE && !isLocked) {
+            delay(3800L)
+            showControls = false
+        }
+    }
+
+    // Auto-hide double-tap icon badge
+    LaunchedEffect(doubleTapTick) {
+        if (doubleTapSide != 0) {
+            delay(550L)
+            doubleTapSide = 0
         }
     }
 
     val togglePlayPause: () -> Unit = {
-        val vv = videoViewRef
-        if (vv != null) {
-            if (vv.isPlaying) {
-                vv.pause()
-                isPaused = true
-                seekHint = "⏸ 已暫停"
-            } else {
-                vv.start()
-                isPaused = false
-                seekHint = "▶ 繼續播放"
-            }
-            seekHintTick++
-            showHud = true
-            hudInteractionTick++
+        if (player.isPlaying) player.pause() else player.play()
+        showControls = true
+        interactionTick++
+    }
+
+    val seekRelative: (Long) -> Unit = { deltaMs ->
+        val dur = (if (totalDurationMs > 0L) totalDurationMs else player.duration).coerceAtLeast(0L)
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+        player.seekTo(target)
+        currentPosMs = target
+        doubleTapSide = if (deltaMs < 0L) -1 else 1
+        doubleTapTick++
+    }
+
+    val playItemAt: (Int) -> Unit = { idx ->
+        if (idx in queue.indices && idx != currentIndex) {
+            LocalPlaybackHistoryStore.save(context, currentVideo.id, player.currentPosition, totalDurationMs)
+            subtitleUri = null
+            currentIndex = idx
+            activePanel = PanelType.NONE
         }
     }
 
-    val seekRelative: (Int) -> Unit = { deltaMs ->
-        val vv = videoViewRef
-        if (vv != null) {
-            val dur = (if (totalDurationMs > 0L) totalDurationMs else vv.duration.toLong()).coerceAtLeast(0L)
-            val base = vv.currentPosition.toLong().coerceAtLeast(0L)
-            val target = (base + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
-            vv.seekTo(target.toInt())
-            currentPosMs = target
-            seekHint = if (deltaMs < 0) "⏪ 快退 30 秒" else "⏩ 快進 30 秒"
-            seekHintTick++
+    val enterPip: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                activity.enterPictureInPictureMode(params)
+            }
         }
     }
 
     BackHandler {
-        if (isFullscreen) {
-            isFullscreen = false
-        } else {
-            onDismiss()
+        when {
+            activePanel != PanelType.NONE -> activePanel = PanelType.NONE
+            isLocked -> Unit
+            isFullscreen -> isFullscreen = false
+            else -> onDismiss()
         }
     }
 
     Dialog(
         onDismissRequest = {
-            if (isFullscreen) isFullscreen = false else onDismiss()
+            if (!isLocked) {
+                if (isFullscreen) isFullscreen = false else onDismiss()
+            }
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -855,87 +1165,209 @@ private fun LocalVideoPlayerDialog(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            // Video player surface
+            // Media3 PlayerView with TextureView (enables smooth mirroring + API 31+ color filter)
             AndroidView(
-                modifier = if (isFullscreen) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.55f)
-                        .align(Alignment.Center)
-                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = if (isMirrored) -1f else 1f
+                    },
                 factory = { ctx ->
-                    VideoView(ctx).apply {
-                        videoViewRef = this
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = false
-                            totalDurationMs = mp.duration.toLong().coerceAtLeast(0L)
-                            start()
-                            isPaused = false
-                        }
-                        setOnCompletionListener {
-                            isPaused = true
-                            showHud = true
-                        }
-                        setOnErrorListener { _, what, extra ->
-                            errorMessage = "無法解碼該視頻格式（錯誤碼：$what/$extra）"
-                            true
-                        }
-                        setVideoURI(video.uri)
+                    PlayerView(ctx).apply {
+                        useController = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        resizeMode = resizeOption.mode
+                        this.player = player
+                        playerViewRef = this
                     }
+                },
+                update = { pv ->
+                    pv.resizeMode = resizeOption.mode
                 }
             )
 
-            // 3-zone gesture layer: Left 1/3 double-tap -30s | Center 1/3 single-tap play/pause | Right 1/3 double-tap +30s
+            // Gesture Layer: Tap / Double-tap / Vertical Brightness & Volume / Horizontal Seek
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(video.id) {
+                    .pointerInput(isLocked, activePanel) {
                         detectTapGestures(
                             onTap = { offset ->
+                                if (isLocked) {
+                                    showControls = !showControls
+                                    return@detectTapGestures
+                                }
+                                if (activePanel != PanelType.NONE) {
+                                    activePanel = PanelType.NONE
+                                    return@detectTapGestures
+                                }
                                 val third = size.width / 3f
                                 if (offset.x in third..(third * 2f)) {
                                     togglePlayPause()
                                 } else {
-                                    showHud = !showHud
-                                    if (showHud) hudInteractionTick++
+                                    showControls = !showControls
+                                    if (showControls) interactionTick++
                                 }
                             },
                             onDoubleTap = { offset ->
+                                if (isLocked) return@detectTapGestures
                                 val third = size.width / 3f
                                 when {
-                                    offset.x < third -> seekRelative(-30_000)
-                                    offset.x > third * 2f -> seekRelative(30_000)
+                                    offset.x < third -> seekRelative(-30_000L)
+                                    offset.x > third * 2f -> seekRelative(30_000L)
                                     else -> togglePlayPause()
                                 }
                             }
                         )
                     }
+                    .pointerInput(isLocked) {
+                        if (isLocked) return@pointerInput
+                        var dragStartX = 0f
+                        var isLeftSide = true
+                        var startVolume = 0
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        var startBright = currentBrightness
+                        detectVerticalDragGestures(
+                            onDragStart = { offset ->
+                                dragStartX = offset.x
+                                isLeftSide = dragStartX < size.width / 2f
+                                startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                startBright = currentBrightness
+                                gestureMode = if (isLeftSide) "brightness" else "volume"
+                                gestureFraction = if (isLeftSide) startBright else startVolume.toFloat() / maxVol
+                            },
+                            onDragEnd = { gestureMode = "" },
+                            onDragCancel = { gestureMode = "" },
+                            onVerticalDrag = { _, dragAmount ->
+                                val delta = -dragAmount / (size.height * 0.7f)
+                                if (isLeftSide) {
+                                    val next = (startBright + delta).coerceIn(0.02f, 1f)
+                                    startBright = next
+                                    currentBrightness = next
+                                    gestureFraction = next
+                                    activity?.window?.let { w ->
+                                        val lp = w.attributes
+                                        lp.screenBrightness = next
+                                        w.attributes = lp
+                                    }
+                                } else {
+                                    val nextFrac = ((startVolume.toFloat() / maxVol) + delta).coerceIn(0f, 1f)
+                                    val targetVol = (nextFrac * maxVol).toInt().coerceIn(0, maxVol)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                    startVolume = targetVol
+                                    gestureFraction = targetVol.toFloat() / maxVol
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(isLocked, totalDurationMs) {
+                        if (isLocked) return@pointerInput
+                        var startPos = 0L
+                        var accumX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                startPos = player.currentPosition.coerceAtLeast(0L)
+                                accumX = 0f
+                                gestureMode = "seek"
+                                gestureSeekMs = startPos
+                            },
+                            onDragEnd = {
+                                if (gestureMode == "seek" && totalDurationMs > 0L) {
+                                    player.seekTo(gestureSeekMs)
+                                    currentPosMs = gestureSeekMs
+                                }
+                                gestureMode = ""
+                            },
+                            onDragCancel = { gestureMode = "" },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (totalDurationMs <= 0L) return@detectHorizontalDragGestures
+                                accumX += dragAmount
+                                val ratio = accumX / size.width.toFloat().coerceAtLeast(1f)
+                                val deltaMs = (ratio * 180_000L).toLong() // full width = 3 min scrub
+                                gestureSeekMs = (startPos + deltaMs).coerceIn(0L, totalDurationMs)
+                            }
+                        )
+                    }
             )
 
-            // Transient seek / pause pill indicator
-            if (seekHint.isNotBlank()) {
-                val align = when {
-                    seekHint.startsWith("⏪") -> Alignment.CenterStart
-                    seekHint.startsWith("⏩") -> Alignment.CenterEnd
-                    else -> Alignment.Center
-                }
+            // Minimal icon-only double-tap feedback (NO Chinese text!)
+            AnimatedVisibility(
+                visible = doubleTapSide != 0,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(if (doubleTapSide < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 48.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(align)
-                        .padding(horizontal = 42.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xAA000000))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x88000000)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = seekHint,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                    Icon(
+                        if (doubleTapSide < 0) Icons.Default.Replay30 else Icons.Default.Forward30,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
+            }
+
+            // Minimal gesture indicator (icon + bar or numeric time only, NO Chinese text!)
+            if (gestureMode.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xAA000000))
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    when (gestureMode) {
+                        "brightness", "volume" -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    if (gestureMode == "brightness") Icons.Default.Brightness6 else Icons.Default.VolumeUp,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { gestureFraction.coerceIn(0f, 1f) },
+                                    color = LocalVideoBlue,
+                                    trackColor = Color(0x55FFFFFF),
+                                    modifier = Modifier.width(110.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                                )
+                                Text(
+                                    text = "${(gestureFraction * 100).toInt()}%",
+                                    color = Color.White,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        "seek" -> {
+                            Text(
+                                text = "${formatDuration(gestureSeekMs)} / ${formatDuration(totalDurationMs)}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center).size(36.dp),
+                    strokeWidth = 3.dp
+                )
             }
 
             if (errorMessage.isNotBlank()) {
@@ -944,28 +1376,56 @@ private fun LocalVideoPlayerDialog(
                         .align(Alignment.Center)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xCC000000))
-                        .padding(18.dp)
+                        .padding(16.dp)
                 ) {
                     Text(errorMessage, color = Color.White, fontSize = 13.sp)
                 }
             }
 
-            // Top bar (title + fullscreen toggle + close)
-            if (!isFullscreen || showHud) {
+            // Lock button when locked
+            if (isLocked && showControls) {
+                IconButton(
+                    onClick = {
+                        isLocked = false
+                        showControls = true
+                        interactionTick++
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .displayCutoutPadding()
+                        .padding(start = 18.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x88000000))
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = "Unlock", tint = Color.White)
+                }
+            }
+
+            // Top gradient control bar
+            AnimatedVisibility(
+                visible = !isLocked && showControls,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(Color(0x88000000))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xCC000000), Color.Transparent)
+                            )
+                        )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { if (isFullscreen) isFullscreen = false else onDismiss() }) {
-                        Icon(Icons.Default.Close, contentDescription = "返回", tint = Color.White)
+                        Icon(Icons.Default.Close, contentDescription = "Back", tint = Color.White)
                     }
                     Text(
-                        text = video.title,
+                        text = currentVideo.title,
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -973,69 +1433,412 @@ private fun LocalVideoPlayerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { isFullscreen = !isFullscreen }) {
-                        Icon(
-                            if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullscreen) "退出全屏" else "全屏播放",
-                            tint = Color.White
-                        )
+                    IconButton(onClick = enterPip) {
+                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = {
+                        activePanel = if (activePanel == PanelType.FILTER) PanelType.NONE else PanelType.FILTER
+                        interactionTick++
+                    }) {
+                        Icon(Icons.Default.Tune, contentDescription = "Filter", tint = if (activePanel == PanelType.FILTER || isMirrored) LocalVideoBlue else Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = {
+                        activePanel = if (activePanel == PanelType.TRACKS) PanelType.NONE else PanelType.TRACKS
+                        interactionTick++
+                    }) {
+                        Icon(Icons.Default.Subtitles, contentDescription = "Subtitles", tint = if (subtitleUri != null || activePanel == PanelType.TRACKS) LocalVideoBlue else Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = {
+                        isLocked = true
+                        activePanel = PanelType.NONE
+                        showControls = true
+                    }) {
+                        Icon(Icons.Default.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
-            // Always-visible slim bottom progress bar (matches online fullscreen player UX)
-            val progressValue = if (isScrubbing) {
-                scrubProgress
-            } else if (totalDurationMs > 0L) {
-                (currentPosMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
+            // Bottom gradient control bar
+            AnimatedVisibility(
+                visible = !isLocked && showControls,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                val progressValue = if (isScrubbing) {
+                    scrubProgress
+                } else if (totalDurationMs > 0L) {
+                    (currentPosMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color(0xDD000000))
+                            )
+                        )
+                        .displayCutoutPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    // Progress slider row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatDuration(
+                                if (isScrubbing) (scrubProgress * totalDurationMs).toLong() else currentPosMs
+                            ),
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                        Slider(
+                            value = progressValue,
+                            onValueChange = { v ->
+                                isScrubbing = true
+                                scrubProgress = v
+                                interactionTick++
+                            },
+                            onValueChangeFinished = {
+                                val target = (scrubProgress * totalDurationMs).toLong()
+                                player.seekTo(target)
+                                currentPosMs = target
+                                isScrubbing = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = LocalVideoBlue,
+                                inactiveTrackColor = Color(0x66FFFFFF)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp)
+                        )
+                        Text(
+                            text = formatDuration(totalDurationMs),
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    // Action row: Prev / Play-Pause / Next | Resize / Speed / Queue / Fullscreen
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { playItemAt(currentIndex - 1) },
+                                enabled = currentIndex > 0,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.SkipPrevious,
+                                    contentDescription = "Prev",
+                                    tint = if (currentIndex > 0) Color.White else Color(0x55FFFFFF),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = togglePlayPause,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "PlayPause",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { playItemAt(currentIndex + 1) },
+                                enabled = currentIndex < queue.lastIndex,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.SkipNext,
+                                    contentDescription = "Next",
+                                    tint = if (currentIndex < queue.lastIndex) Color.White else Color(0x55FFFFFF),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            // Aspect Ratio cycle
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val list = ResizeOption.entries
+                                        resizeOption = list[(list.indexOf(resizeOption) + 1) % list.size]
+                                        interactionTick++
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.AspectRatio, contentDescription = "Aspect", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(resizeOption.label, color = Color.White, fontSize = 11.sp)
+                            }
+
+                            // Speed selector
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        activePanel = if (activePanel == PanelType.SPEED) PanelType.NONE else PanelType.SPEED
+                                        interactionTick++
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = "Speed", tint = if (speed != 1.0f) LocalVideoBlue else Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("${speed}x", color = if (speed != 1.0f) LocalVideoBlue else Color.White, fontSize = 11.sp)
+                            }
+
+                            // Playlist queue
+                            if (queue.size > 1) {
+                                IconButton(
+                                    onClick = {
+                                        activePanel = if (activePanel == PanelType.QUEUE) PanelType.NONE else PanelType.QUEUE
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Default.PlaylistPlay, contentDescription = "Queue", tint = if (activePanel == PanelType.QUEUE) LocalVideoBlue else Color.White, modifier = Modifier.size(22.dp))
+                                }
+                            }
+
+                            // Fullscreen toggle
+                            IconButton(
+                                onClick = { isFullscreen = !isFullscreen },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                    contentDescription = "Fullscreen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            Row(
+            // Side / Floating Overlay Panels (Speed, Filter/Mirror, Tracks/Subtitles, Queue)
+            AnimatedVisibility(
+                visible = !isLocked && activePanel != PanelType.NONE,
+                enter = fadeIn(),
+                exit = fadeOut(),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color(0x99000000))
-                    .displayCutoutPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(if (isFullscreen) 300.dp else 270.dp)
             ) {
-                Text(
-                    text = formatDuration(
-                        if (isScrubbing) (scrubProgress * totalDurationMs).toLong() else currentPosMs
-                    ),
-                    color = Color.White,
-                    fontSize = 11.sp
-                )
-                Slider(
-                    value = progressValue,
-                    onValueChange = { v ->
-                        isScrubbing = true
-                        scrubProgress = v
-                        hudInteractionTick++
-                    },
-                    onValueChangeFinished = {
-                        val target = (scrubProgress * totalDurationMs).toLong()
-                        videoViewRef?.seekTo(target.toInt())
-                        currentPosMs = target
-                        isScrubbing = false
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = LocalVideoBlue,
-                        inactiveTrackColor = Color(0x66FFFFFF)
-                    ),
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp)
-                )
-                Text(
-                    text = formatDuration(totalDurationMs),
-                    color = Color.White,
-                    fontSize = 11.sp
-                )
+                        .fillMaxSize()
+                        .background(Color(0xE6141416))
+                        .displayCutoutPadding()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = when (activePanel) {
+                                PanelType.SPEED -> "倍速"
+                                PanelType.FILTER -> "畫面濾鏡"
+                                PanelType.TRACKS -> "音軌與字幕"
+                                PanelType.QUEUE -> "播放隊列 (${currentIndex + 1}/${queue.size})"
+                                PanelType.NONE -> ""
+                            },
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { activePanel = PanelType.NONE }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    when (activePanel) {
+                        PanelType.SPEED -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SPEED_OPTIONS.forEach { option ->
+                                    val selected = abs(speed - option) < 0.01f
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) LocalVideoBlue else Color(0x33FFFFFF))
+                                            .clickable {
+                                                speed = option
+                                                activePanel = PanelType.NONE
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${option}x", color = Color.White, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                    }
+                                }
+                            }
+                        }
+
+                        PanelType.FILTER -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Flip, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("水平鏡像", color = Color.White, fontSize = 13.sp)
+                                }
+                                Switch(checked = isMirrored, onCheckedChange = { isMirrored = it })
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text("亮度 (${(filterBrightness * 100).toInt()})", color = Color.White, fontSize = 12.sp)
+                            Slider(
+                                value = filterBrightness,
+                                onValueChange = { filterBrightness = it },
+                                valueRange = -0.4f..0.4f,
+                                colors = SliderDefaults.colors(activeTrackColor = LocalVideoBlue, thumbColor = Color.White)
+                            )
+
+                            Text("對比度 (${String.format(Locale.US, "%.1f", filterContrast)})", color = Color.White, fontSize = 12.sp)
+                            Slider(
+                                value = filterContrast,
+                                onValueChange = { filterContrast = it },
+                                valueRange = 0.6f..1.8f,
+                                colors = SliderDefaults.colors(activeTrackColor = LocalVideoBlue, thumbColor = Color.White)
+                            )
+
+                            Text("飽和度 (${String.format(Locale.US, "%.1f", filterSaturation)})", color = Color.White, fontSize = 12.sp)
+                            Slider(
+                                value = filterSaturation,
+                                onValueChange = { filterSaturation = it },
+                                valueRange = 0.0f..2.0f,
+                                colors = SliderDefaults.colors(activeTrackColor = LocalVideoBlue, thumbColor = Color.White)
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    isMirrored = false
+                                    filterBrightness = 0f
+                                    filterContrast = 1f
+                                    filterSaturation = 1f
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("重置", color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+
+                        PanelType.TRACKS -> {
+                            Button(
+                                onClick = { subtitlePicker.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(containerColor = LocalVideoBlue),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("加載外掛字幕 (SRT/VTT)", fontSize = 12.sp)
+                            }
+                            if (subtitleUri != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = { subtitleUri = null },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("移除外掛字幕", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            val groups = availableTracks?.groups.orEmpty()
+                            val audioGroups = groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                            if (audioGroups.isNotEmpty()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Audiotrack, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("音軌", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                audioGroups.forEachIndexed { idx, group ->
+                                    val fmt = group.getTrackFormat(0)
+                                    val label = fmt.language ?: fmt.label ?: "Track ${idx + 1}"
+                                    val selected = group.isSelected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) LocalVideoBlue else Color(0x28FFFFFF))
+                                            .clickable {
+                                                player.trackSelectionParameters = player.trackSelectionParameters
+                                                    .buildUpon()
+                                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                    .build()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(label, color = Color.White, fontSize = 12.sp)
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                            }
+                        }
+
+                        PanelType.QUEUE -> {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                itemsIndexed(queue, key = { _, it -> it.id }) { idx, item ->
+                                    val active = idx == currentIndex
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) LocalVideoBlue else Color(0x22FFFFFF))
+                                            .clickable { playItemAt(idx) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}. ${item.title}",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (item.durationMs > 0L) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(formatDuration(item.durationMs), color = Color(0xCCFFFFFF), fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        PanelType.NONE -> Unit
+                    }
+                }
             }
         }
     }
