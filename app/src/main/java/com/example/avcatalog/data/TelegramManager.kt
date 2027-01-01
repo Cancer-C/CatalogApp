@@ -430,58 +430,141 @@ object TelegramManager {
     fun loadChannels() {
         val c = client ?: return
         _state.value = _state.value.copy(isLoadingChats = true)
-        c.send(TdApi.LoadChats(TdApi.ChatListMain(), 100)) {
-            c.send(TdApi.GetChats(TdApi.ChatListMain(), 100)) { chatsRes ->
-                if (chatsRes is TdApi.Chats) {
-                    val ids = chatsRes.chatIds
-                    if (ids.isEmpty()) {
-                        _state.value = _state.value.copy(isLoadingChats = false, channels = emptyList())
-                        return@send
-                    }
-                    val remaining = java.util.concurrent.atomic.AtomicInteger(ids.size)
-                    val found = java.util.Collections.synchronizedList(mutableListOf<TgChannelInfo>())
-                    for (chatId in ids) {
-                        c.send(TdApi.GetChat(chatId)) { chatRes ->
-                            if (chatRes is TdApi.Chat) {
-                                val isSaved = myUserId != 0L && chatRes.id == myUserId
-                                val isGroupOrChannel = chatRes.type is TdApi.ChatTypeSupergroup ||
-                                    chatRes.type is TdApi.ChatTypeBasicGroup
-                                if (isSaved || isGroupOrChannel) {
-                                    val info = TgChannelInfo(
-                                        id = chatRes.id,
-                                        title = if (isSaved) "收藏夾" else chatRes.title.ifBlank { "頻道" },
-                                        isSavedMessages = isSaved,
-                                        hasProtectedContent = chatRes.hasProtectedContent
-                                    )
-                                    chatCache[chatRes.id] = info
-                                    found.add(info)
-                                }
-                            }
-                            if (remaining.decrementAndGet() == 0) {
-                                val sorted = found.sortedWith(
-                                    compareByDescending<TgChannelInfo> { it.isSavedMessages }
-                                        .thenBy { it.title.lowercase() }
-                                )
-                                _state.value = _state.value.copy(
-                                    channels = sorted,
-                                    isLoadingChats = false
-                                )
-                            }
+
+        val collectedIds = java.util.Collections.synchronizedSet(linkedSetOf<Long>())
+        val listsDone = java.util.concurrent.atomic.AtomicInteger(2)
+
+        fun finalizeChatIds() {
+            val ids = collectedIds.toList()
+            if (ids.isEmpty()) {
+                _state.value = _state.value.copy(isLoadingChats = false, channels = emptyList())
+                return
+            }
+            val remaining = java.util.concurrent.atomic.AtomicInteger(ids.size)
+            val found = java.util.Collections.synchronizedList(mutableListOf<TgChannelInfo>())
+            for (chatId in ids) {
+                c.send(TdApi.GetChat(chatId)) { chatRes ->
+                    if (chatRes is TdApi.Chat) {
+                        val isSaved = myUserId != 0L && chatRes.id == myUserId
+                        val isGroupOrChannel = chatRes.type is TdApi.ChatTypeSupergroup ||
+                            chatRes.type is TdApi.ChatTypeBasicGroup
+                        if (isSaved || isGroupOrChannel) {
+                            val info = TgChannelInfo(
+                                id = chatRes.id,
+                                title = if (isSaved) "收藏夾" else chatRes.title.ifBlank { "頻道" },
+                                isSavedMessages = isSaved,
+                                hasProtectedContent = chatRes.hasProtectedContent
+                            )
+                            chatCache[chatRes.id] = info
+                            found.add(info)
                         }
                     }
-                } else {
-                    _state.value = _state.value.copy(isLoadingChats = false)
+                    if (remaining.decrementAndGet() == 0) {
+                        val sorted = found.sortedWith(
+                            compareByDescending<TgChannelInfo> { it.isSavedMessages }
+                                .thenBy { it.title.lowercase() }
+                        )
+                        _state.value = _state.value.copy(
+                            channels = sorted,
+                            isLoadingChats = false
+                        )
+                    }
                 }
             }
         }
+
+        fun fetchList(chatList: TdApi.ChatList) {
+            c.send(TdApi.LoadChats(chatList, 200)) {
+                c.send(TdApi.GetChats(chatList, 200)) { chatsRes ->
+                    if (chatsRes is TdApi.Chats) {
+                        chatsRes.chatIds?.forEach { collectedIds.add(it) }
+                    }
+                    if (listsDone.decrementAndGet() == 0) {
+                        finalizeChatIds()
+                    }
+                }
+            }
+        }
+
+        fetchList(TdApi.ChatListMain())
+        fetchList(TdApi.ChatListArchive())
+    }
+
+    private fun messageToTgVideo(msg: TdApi.Message): TgVideoItem? {
+        val content = msg.content
+        if (content !is TdApi.MessageVideo || content.video?.video == null) return null
+        val v = content.video
+        val f = v.video
+        val chatInfo = chatCache[msg.chatId]
+        val chatTitle = chatInfo?.title ?: "群組/頻道"
+        val isProtected = chatInfo?.hasProtectedContent == true
+        val caption = content.caption?.text.orEmpty().trim()
+        val displayTitle = v.fileName?.substringBeforeLast('.')
+            ?.takeIf { it.isNotBlank() }
+            ?: caption.lineSequence().firstOrNull()?.take(48)
+            ?: "Video_${msg.id}"
+        return TgVideoItem(
+            id = "${msg.chatId}_${msg.id}",
+            chatId = msg.chatId,
+            chatTitle = chatTitle,
+            messageId = msg.id,
+            fileId = f.id,
+            title = displayTitle,
+            caption = caption,
+            durationSec = v.duration,
+            sizeBytes = f.expectedSize.takeIf { it > 0L } ?: f.size,
+            mimeType = v.mimeType.orEmpty().ifBlank { "video/mp4" },
+            localPath = f.local?.path.orEmpty(),
+            downloadedBytes = f.local?.downloadedPrefixSize ?: f.local?.downloadedSize ?: 0L,
+            isProtected = isProtected
+        )
     }
 
     fun searchVideos(query: String, chatIdFilter: Long? = null) {
         val c = client ?: return
-        val targets = when {
-            chatIdFilter != null -> listOf(chatIdFilter)
-            _state.value.selectedChatIds.isNotEmpty() -> _state.value.selectedChatIds.toList()
-            else -> _state.value.channels.map { it.id }.take(12)
+        val cleanQuery = query.trim()
+
+        // Default mode (no manual filter/selection): single official global search across ALL joined
+        // groups, channels, archived chats, and Saved Messages — fast and avoids FloodWait!
+        if (chatIdFilter == null && _state.value.selectedChatIds.isEmpty()) {
+            _state.value = _state.value.copy(isSearching = true, statusText = "")
+            val req = TdApi.SearchMessages(
+                null,
+                cleanQuery,
+                "",
+                60,
+                TdApi.SearchMessagesFilterVideo(),
+                null,
+                0,
+                0
+            )
+            c.send(req) { res ->
+                if (res is TdApi.FoundMessages) {
+                    val items = res.messages.orEmpty()
+                        .mapNotNull { messageToTgVideo(it) }
+                        .sortedByDescending { it.messageId }
+                    _state.value = _state.value.copy(
+                        videos = items,
+                        isSearching = false,
+                        statusText = if (items.isEmpty()) "未在已加入的群組/頻道中找到相關視頻" else ""
+                    )
+                } else if (res is TdApi.Error) {
+                    _state.value = _state.value.copy(
+                        videos = emptyList(),
+                        isSearching = false,
+                        statusText = "搜索失敗：${res.message}"
+                    )
+                } else {
+                    _state.value = _state.value.copy(videos = emptyList(), isSearching = false)
+                }
+            }
+            return
+        }
+
+        val targets = if (chatIdFilter != null) {
+            listOf(chatIdFilter)
+        } else {
+            _state.value.selectedChatIds.toList()
         }
         if (targets.isEmpty()) {
             _state.value = _state.value.copy(videos = emptyList(), isSearching = false)
@@ -491,7 +574,6 @@ object TelegramManager {
         _state.value = _state.value.copy(isSearching = true, statusText = "")
         val remaining = java.util.concurrent.atomic.AtomicInteger(targets.size)
         val results = java.util.Collections.synchronizedList(mutableListOf<TgVideoItem>())
-        val cleanQuery = query.trim()
 
         for (cid in targets) {
             val req = TdApi.SearchChatMessages(
@@ -506,37 +588,8 @@ object TelegramManager {
             )
             c.send(req) { res ->
                 if (res is TdApi.FoundChatMessages) {
-                    val chatInfo = chatCache[cid]
-                    val chatTitle = chatInfo?.title ?: "頻道"
-                    val isProtected = chatInfo?.hasProtectedContent == true
                     for (msg in res.messages.orEmpty()) {
-                        val content = msg.content
-                        if (content is TdApi.MessageVideo && content.video?.video != null) {
-                            val v = content.video
-                            val f = v.video
-                            val caption = content.caption?.text.orEmpty().trim()
-                            val displayTitle = v.fileName?.substringBeforeLast('.')
-                                ?.takeIf { it.isNotBlank() }
-                                ?: caption.lineSequence().firstOrNull()?.take(48)
-                                ?: "Video_${msg.id}"
-                            results.add(
-                                TgVideoItem(
-                                    id = "${cid}_${msg.id}",
-                                    chatId = cid,
-                                    chatTitle = chatTitle,
-                                    messageId = msg.id,
-                                    fileId = f.id,
-                                    title = displayTitle,
-                                    caption = caption,
-                                    durationSec = v.duration,
-                                    sizeBytes = f.expectedSize.takeIf { it > 0L } ?: f.size,
-                                    mimeType = v.mimeType.orEmpty().ifBlank { "video/mp4" },
-                                    localPath = f.local?.path.orEmpty(),
-                                    downloadedBytes = f.local?.downloadedPrefixSize ?: f.local?.downloadedSize ?: 0L,
-                                    isProtected = isProtected
-                                )
-                            )
-                        }
+                        messageToTgVideo(msg)?.let { results.add(it) }
                     }
                 }
                 if (remaining.decrementAndGet() == 0) {

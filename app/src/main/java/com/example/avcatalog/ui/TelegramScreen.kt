@@ -616,7 +616,7 @@ private fun TelegramSettingsPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "已導入 / 已選 ${state.selectedChatIds.size} 個頻道",
+                            text = if (state.selectedChatIds.isEmpty()) "全部已加入群組/頻道（默認全局搜索）" else "已指定 ${state.selectedChatIds.size} 個頻道",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = TgTextPrimary
