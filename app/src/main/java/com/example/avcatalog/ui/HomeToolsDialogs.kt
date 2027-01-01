@@ -400,6 +400,29 @@ fun MagnetSearchDialog(
     var probedWatchSources by remember(codeInput) {
         mutableStateOf(FeatureToolsFetcher.buildOnlineWatchSources(codeInput))
     }
+    var directStreamItem by remember { mutableStateOf<LocalVideoItem?>(null) }
+
+    fun isDirectStreamUrl(raw: String): Boolean {
+        val u = raw.trim().lowercase()
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return false
+        return listOf(".m3u8", ".mp4", ".mpd", ".webm", ".mov", ".mkv").any { it in u }
+    }
+
+    fun launchDirectStream(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (!(trimmed.startsWith("http://") || trimmed.startsWith("https://"))) return
+        val name = trimmed.substringAfterLast('/').substringBefore('?').ifBlank { "直鏈播放" }
+        directStreamItem = LocalVideoItem(
+            id = "stream_${trimmed.hashCode()}",
+            title = name,
+            uri = Uri.parse(trimmed),
+            durationMs = 0L,
+            sizeBytes = 0L,
+            modifiedMs = System.currentTimeMillis(),
+            folderName = "在線直鏈",
+            isOfflineDownload = false
+        )
+    }
 
     val visibleSources = remember(probedWatchSources) {
         val nonMissing = probedWatchSources.filter { it.status != WatchSourceStatus.NOT_FOUND }
@@ -411,8 +434,13 @@ fun MagnetSearchDialog(
         ?: "https://jable.tv/"
 
     fun probeSourcesFor(target: String) {
-        val clean = target.trim().uppercase()
-        if (clean.isEmpty()) return
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) return
+        if (isDirectStreamUrl(trimmed)) {
+            launchDirectStream(trimmed)
+            return
+        }
+        val clean = trimmed.uppercase()
         probedWatchSources = FeatureToolsFetcher.buildOnlineWatchSources(clean)
         watchSourceIndex = 0
         scope.launch {
@@ -457,6 +485,23 @@ fun MagnetSearchDialog(
                 probeSourcesFor(initialCode)
             }
         }
+    }
+
+    directStreamItem?.let { streamItem ->
+        Dialog(
+            onDismissRequest = { directStreamItem = null },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = true
+            )
+        ) {
+            LocalVideoPlayerDialog(
+                queue = listOf(streamItem),
+                initialIndex = 0,
+                onDismiss = { directStreamItem = null }
+            )
+        }
+        return
     }
 
     val isVideoFullscreen = fullscreenView != null
@@ -676,7 +721,7 @@ fun MagnetSearchDialog(
                         OutlinedTextField(
                             value = codeInput,
                             onValueChange = { codeInput = it },
-                            placeholder = { Text("輸入番號播放（如 SORA-620）", fontSize = 12.sp) },
+                            placeholder = { Text("番號或 .m3u8 / .mp4 直鏈", fontSize = 12.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -713,6 +758,33 @@ fun MagnetSearchDialog(
                                 )
                             }
                         }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ToolGreenSoft)
+                                .clickable {
+                                    val candidate = codeInput.trim().takeIf { isDirectStreamUrl(it) }
+                                        ?: clipboard.getText()?.text?.trim()?.takeIf { isDirectStreamUrl(it) }
+                                    if (candidate != null) {
+                                        launchDirectStream(candidate)
+                                    } else {
+                                        noticeText = "請輸入或複製 .m3u8 / .mp4 播放直鏈"
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "直鏈播放",
+                                color = ToolGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (noticeText.isNotBlank()) {
+                        Text(noticeText, fontSize = 11.sp, color = ToolOrange)
                     }
 
                     if (watchLoadingProgress in 1..99 || isProbingSources) {
@@ -727,6 +799,7 @@ fun MagnetSearchDialog(
                     DisposableEffect(Unit) {
                         onDispose {
                             runCatching {
+                                CookieManager.getInstance().flush()
                                 watchWebViewRef?.stopLoading()
                                 watchWebViewRef?.destroy()
                             }
@@ -961,14 +1034,14 @@ fun MagnetSearchDialog(
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 settings.mediaPlaybackRequiresUserGesture = false
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
                                 settings.builtInZoomControls = true
                                 settings.displayZoomControls = false
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                settings.userAgentString =
-                                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webViewClient = object : WebViewClient() {
@@ -992,6 +1065,7 @@ fun MagnetSearchDialog(
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
+                                        runCatching { CookieManager.getInstance().flush() }
                                         view?.evaluateJavascript(cleanPlayerJs, null)
                                     }
                                 }

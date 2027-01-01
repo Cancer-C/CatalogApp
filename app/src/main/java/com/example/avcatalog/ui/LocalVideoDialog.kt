@@ -873,7 +873,7 @@ private enum class PanelType { NONE, SPEED, FILTER, QUEUE, TRACKS }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun LocalVideoPlayerDialog(
+fun LocalVideoPlayerDialog(
     queue: List<LocalVideoItem>,
     initialIndex: Int,
     onDismiss: () -> Unit
