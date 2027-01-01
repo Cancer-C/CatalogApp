@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2027-01-01T14:13:07Z",
+  "updatedAt": "2027-01-01T23:01:18Z",
   "categories": [
     {
       "id": "news",
@@ -22,17 +22,17 @@
     "avno1tw": "wp-api (14)",
     "playno1": "html (20)",
     "idolblog": "wp-cat-api (15)",
-    "avrankingmtm": "rss (1)",
-    "zetsubou": "rss (10)",
+    "avrankingmtm": "cached (1)",
+    "zetsubou": "cached (10)",
     "mygreatjav": "wp-api (15)",
     "sfunhk": "empty",
-    "avleague": "html (24)",
-    "avshuju": "wp-api (15)",
+    "avleague": "cached (15)",
+    "avshuju": "cached (15)",
     "panpan": "rss (20)",
     "clickme": "empty",
     "jpnightlife": "wp-api (15)"
   },
-  "total": 149,
+  "total": 140,
   "articles": [
     {
       "id": "avno1tw_68017",
@@ -221,7 +221,7 @@
       "codes": []
     },
     {
-      "id": "playno1_7907587852",
+      "id": "playno1_7826105143",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -234,7 +234,7 @@
       "codes": []
     },
     {
-      "id": "playno1_417338077",
+      "id": "playno1_5446303921",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -249,7 +249,7 @@
       ]
     },
     {
-      "id": "playno1_1074286226",
+      "id": "playno1_6292345978",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -262,7 +262,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4317611032",
+      "id": "playno1_4234591223",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -275,7 +275,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4079861071",
+      "id": "playno1_5519388845",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -288,7 +288,7 @@
       "codes": []
     },
     {
-      "id": "playno1_2382398613",
+      "id": "playno1_6125001013",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -301,7 +301,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4819413980",
+      "id": "playno1_2961675718",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -314,7 +314,7 @@
       "codes": []
     },
     {
-      "id": "playno1_6039619473",
+      "id": "playno1_6117671820",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -327,7 +327,7 @@
       "codes": []
     },
     {
-      "id": "playno1_1782263390",
+      "id": "playno1_5199532894",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -340,7 +340,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5451816198",
+      "id": "playno1_1605740459",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -353,7 +353,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5738716657",
+      "id": "playno1_4346776770",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -368,7 +368,7 @@
       ]
     },
     {
-      "id": "playno1_3325056124",
+      "id": "playno1_5956158926",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -381,7 +381,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5672939205",
+      "id": "playno1_631646275",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -394,7 +394,7 @@
       "codes": []
     },
     {
-      "id": "playno1_1508101869",
+      "id": "playno1_9891442032",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -407,7 +407,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5312163576",
+      "id": "playno1_9658478025",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -420,7 +420,7 @@
       "codes": []
     },
     {
-      "id": "playno1_8823357286",
+      "id": "playno1_140961110",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -433,7 +433,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4462097864",
+      "id": "playno1_3580185771",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -446,7 +446,7 @@
       "codes": []
     },
     {
-      "id": "playno1_8148543680",
+      "id": "playno1_6521144429",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -461,7 +461,7 @@
       ]
     },
     {
-      "id": "playno1_2509702515",
+      "id": "playno1_6955368213",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -474,7 +474,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4600995546",
+      "id": "playno1_6167404453",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -1227,123 +1227,6 @@
       "codes": []
     },
     {
-      "id": "avleague_2497276405",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "尾崎みのり",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/38328.html",
-      "coverUrl": "https://www.av-league.com/image/act/38328/38328-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_552818237",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "黒木れいな",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/35112.html",
-      "coverUrl": "https://www.av-league.com/image/act_quality/35112/20040712b7d6634213b9304b/35112-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_5177537406",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "篠崎みお",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/4565.html",
-      "coverUrl": "https://www.av-league.com/image/act_quality/4565/0c84db21317049a94d11805f/4565-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_2471848899",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "Hitomi",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/7106.html",
-      "coverUrl": "https://www.av-league.com/image/act/7106/7106-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_7700018613",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "結城蘭",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/9552.html",
-      "coverUrl": "https://www.av-league.com/image/act/9552/9552-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_6204491568",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "浜崎真緒",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/6866.html",
-      "coverUrl": "https://www.av-league.com/image/act_quality/6866/6e63d56ce8bdcdd8de83db38/6866-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_9222492223",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "木村愛心",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/38266.html",
-      "coverUrl": "https://www.av-league.com/image/act/38266/38266-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_5189981809",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "倉多まお",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/3299.html",
-      "coverUrl": "https://www.av-league.com/image/act_quality/3299/b7aa2f01f36b5cd8828265af/3299-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_8048713350",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "枢木みかん",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 375 有岡みう 4 360 宝田もなみ 5 345 JULIA 6 328 本真ゆり 7 268 松本菜奈実 8 248 斉藤みゆ 9 234 河北麻衣 10 230 原花音 11 226 菅野さゆき 12 217 上羽絢 13 205 彩奈リナ 14 199 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/3367.html",
-      "coverUrl": "https://www.av-league.com/image/act/3367/3367-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
       "id": "avshuju_30509",
       "sourceId": "avshuju",
       "sourceName": "AV数据",
@@ -1569,7 +1452,7 @@
       ]
     },
     {
-      "id": "panpan_8315641039",
+      "id": "panpan_233449231",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1582,7 +1465,7 @@
       "codes": []
     },
     {
-      "id": "panpan_3454695819",
+      "id": "panpan_2959423492",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1595,7 +1478,7 @@
       "codes": []
     },
     {
-      "id": "panpan_5523353644",
+      "id": "panpan_2308065891",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1608,7 +1491,7 @@
       "codes": []
     },
     {
-      "id": "panpan_3691225556",
+      "id": "panpan_6131178485",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1621,7 +1504,7 @@
       "codes": []
     },
     {
-      "id": "panpan_7682084706",
+      "id": "panpan_3958573572",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1634,7 +1517,7 @@
       "codes": []
     },
     {
-      "id": "panpan_2111447375",
+      "id": "panpan_6163880548",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1647,7 +1530,7 @@
       "codes": []
     },
     {
-      "id": "panpan_6106827917",
+      "id": "panpan_796494550",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1660,7 +1543,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8535860429",
+      "id": "panpan_7205256684",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1673,7 +1556,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1559714487",
+      "id": "panpan_8259235515",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1686,7 +1569,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8954944920",
+      "id": "panpan_5804621918",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1699,7 +1582,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1753960175",
+      "id": "panpan_9533878962",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1712,7 +1595,7 @@
       "codes": []
     },
     {
-      "id": "panpan_5871212478",
+      "id": "panpan_9666058985",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1725,7 +1608,7 @@
       "codes": []
     },
     {
-      "id": "panpan_486420739",
+      "id": "panpan_2957179587",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1738,7 +1621,7 @@
       "codes": []
     },
     {
-      "id": "panpan_2211409232",
+      "id": "panpan_7920499693",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1751,7 +1634,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1629086583",
+      "id": "panpan_6139961299",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1764,7 +1647,7 @@
       "codes": []
     },
     {
-      "id": "panpan_578189642",
+      "id": "panpan_6607136141",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1777,7 +1660,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8092539173",
+      "id": "panpan_2766437365",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1790,7 +1673,7 @@
       "codes": []
     },
     {
-      "id": "panpan_6689201945",
+      "id": "panpan_7808065507",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1803,7 +1686,7 @@
       "codes": []
     },
     {
-      "id": "panpan_323600381",
+      "id": "panpan_6222845749",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1816,7 +1699,7 @@
       "codes": []
     },
     {
-      "id": "panpan_6707489210",
+      "id": "panpan_5291371306",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
