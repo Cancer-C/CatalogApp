@@ -953,7 +953,9 @@ private fun LocalVideoPlayerDialog(
     }
 
     val setSystemBarsHidden: (Boolean) -> Unit = { hide ->
-        activity?.window?.let { window ->
+        val targetWindow = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            ?: activity?.window
+        targetWindow?.let { window ->
             val controller = WindowCompat.getInsetsController(window, view)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1526,17 +1528,16 @@ private fun LocalVideoPlayerDialog(
                         )
                     }
 
-                    // Action row: Prev / Play-Pause / Next | Resize / Speed / Queue / Fullscreen
+                    // Action row: Prev / Play-Pause / Next | (scrollable) Resize / Speed / Queue | (pinned) Fullscreen
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = { playItemAt(currentIndex - 1) },
                                 enabled = currentIndex > 0,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     Icons.Default.SkipPrevious,
@@ -1547,19 +1548,19 @@ private fun LocalVideoPlayerDialog(
                             }
                             IconButton(
                                 onClick = togglePlayPause,
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = "PlayPause",
                                     tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { playItemAt(currentIndex + 1) },
                                 enabled = currentIndex < queue.lastIndex,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     Icons.Default.SkipNext,
@@ -1570,7 +1571,13 @@ private fun LocalVideoPlayerDialog(
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
                             // Aspect Ratio cycle
                             Row(
                                 modifier = Modifier
@@ -1580,12 +1587,12 @@ private fun LocalVideoPlayerDialog(
                                         resizeOption = list[(list.indexOf(resizeOption) + 1) % list.size]
                                         interactionTick++
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.AspectRatio, contentDescription = "Aspect", tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text(resizeOption.label, color = Color.White, fontSize = 11.sp)
+                                Text(resizeOption.label, color = Color.White, fontSize = 11.sp, maxLines = 1)
                             }
 
                             // Speed selector
@@ -1596,12 +1603,12 @@ private fun LocalVideoPlayerDialog(
                                         activePanel = if (activePanel == PanelType.SPEED) PanelType.NONE else PanelType.SPEED
                                         interactionTick++
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.Speed, contentDescription = "Speed", tint = if (speed != 1.0f) LocalVideoBlue else Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("${speed}x", color = if (speed != 1.0f) LocalVideoBlue else Color.White, fontSize = 11.sp)
+                                Text("${speed}x", color = if (speed != 1.0f) LocalVideoBlue else Color.White, fontSize = 11.sp, maxLines = 1)
                             }
 
                             // Playlist queue
@@ -1616,19 +1623,22 @@ private fun LocalVideoPlayerDialog(
                                     Icon(Icons.Default.PlaylistPlay, contentDescription = "Queue", tint = if (activePanel == PanelType.QUEUE) LocalVideoBlue else Color.White, modifier = Modifier.size(22.dp))
                                 }
                             }
+                        }
 
-                            // Fullscreen toggle
-                            IconButton(
-                                onClick = { isFullscreen = !isFullscreen },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                    contentDescription = "Fullscreen",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                        // Fullscreen toggle (always pinned visible at far right!)
+                        IconButton(
+                            onClick = {
+                                isFullscreen = !isFullscreen
+                                interactionTick++
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = "Fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
                 }
