@@ -2166,7 +2166,6 @@ fun SettingsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var editableUrl by remember(statsUrl) { mutableStateOf(statsUrl) }
     var gestureConfig by remember { mutableStateOf(PlayerGesturePrefs.load(context)) }
     var rewindText by remember { mutableStateOf(gestureConfig.rewindSeconds.toString()) }
     var forwardText by remember { mutableStateOf(gestureConfig.forwardSeconds.toString()) }
@@ -2326,16 +2325,9 @@ fun SettingsDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("在線庫同步與備份", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-                    OutlinedTextField(
-                        value = editableUrl,
-                        onValueChange = { editableUrl = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("stats.json 同步地址") },
-                        singleLine = true
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onSyncOnline(editableUrl.trim()) },
+                            onClick = { onSyncOnline(statsUrl) },
                             colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White)
                         ) { Text("同步在線庫") }
                         OutlinedButton(onClick = onImportJson) { Text("匯入") }

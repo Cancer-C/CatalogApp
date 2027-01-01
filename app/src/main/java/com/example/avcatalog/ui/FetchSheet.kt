@@ -100,7 +100,15 @@ fun FetchStarDialog(
         mutableStateOf(initialTemplate.endpointTemplate.ifBlank { SearchMode.ACTRESS.template })
     }
     var mirrorTemplatesText by rememberSaveable {
-        mutableStateOf(initialTemplate.mirrorTemplates.joinToString("\n"))
+        mutableStateOf(
+            initialTemplate.mirrorTemplates
+                .filterNot {
+                    it.contains("github.io", ignoreCase = true) ||
+                        it.contains("cancer-c", ignoreCase = true) ||
+                        it.contains("bican1314", ignoreCase = true)
+                }
+                .joinToString("\n")
+        )
     }
     var headersJson by rememberSaveable { mutableStateOf(initialTemplate.headersJson) }
     var showTemplateConfig by rememberSaveable { mutableStateOf(false) }
