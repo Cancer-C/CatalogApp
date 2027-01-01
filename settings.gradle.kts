@@ -11,6 +11,7 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url = uri("https://dl.frostwire.com/maven") }
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "AvCatalogApp"

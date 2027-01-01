@@ -1,0 +1,523 @@
+package com.example.avcatalog.data
+
+import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+enum class TgAuthStage {
+    NOT_CONFIGURED,
+    CONNECTING,
+    WAIT_PHONE,
+    WAIT_CODE,
+    WAIT_PASSWORD,
+    READY,
+    CLOSED,
+    ERROR
+}
+
+data class TgChannelInfo(
+    val id: Long,
+    val title: String,
+    val isSavedMessages: Boolean,
+    val hasProtectedContent: Boolean
+)
+
+data class TgVideoItem(
+    val id: String,
+    val chatId: Long,
+    val chatTitle: String,
+    val messageId: Long,
+    val fileId: Int,
+    val title: String,
+    val caption: String,
+    val durationSec: Int,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val localPath: String,
+    val downloadedBytes: Long,
+    val isProtected: Boolean
+)
+
+data class TgUiState(
+    val stage: TgAuthStage = TgAuthStage.NOT_CONFIGURED,
+    val statusText: String = "",
+    val accountLabel: String = "",
+    val channels: List<TgChannelInfo> = emptyList(),
+    val selectedChatIds: Set<Long> = emptySet(),
+    val videos: List<TgVideoItem> = emptyList(),
+    val isLoadingChats: Boolean = false,
+    val isSearching: Boolean = false,
+    val cacheSizeBytes: Long = 0L,
+    val activeDownloadFileId: Int = 0,
+    val activeDownloadBytes: Long = 0L,
+    val activeDownloadTotal: Long = 0L
+)
+
+object TelegramManager {
+    private const val PREFS_NAME = "telegram_prefs"
+    private const val KEY_API_ID = "api_id"
+    private const val KEY_API_HASH = "api_hash"
+    private const val KEY_SELECTED_CHATS = "selected_chats"
+
+    @Volatile
+    private var client: Client? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var myUserId: Long = 0L
+
+    private val chatCache = ConcurrentHashMap<Long, TgChannelInfo>()
+    private val fileProgressListeners = ConcurrentHashMap<Int, (TdApi.File) -> Unit>()
+
+    private val _state = MutableStateFlow(TgUiState())
+    val state: StateFlow<TgUiState> = _state.asStateFlow()
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getSavedApiId(context: Context): String {
+        val v = prefs(context).getInt(KEY_API_ID, 0)
+        return if (v > 0) v.toString() else ""
+    }
+
+    fun getSavedApiHash(context: Context): String =
+        prefs(context).getString(KEY_API_HASH, "").orEmpty()
+
+    private fun loadSelectedChats(context: Context): Set<Long> {
+        val raw = prefs(context).getStringSet(KEY_SELECTED_CHATS, emptySet()).orEmpty()
+        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    private fun saveSelectedChats(context: Context, ids: Set<Long>) {
+        prefs(context).edit()
+            .putStringSet(KEY_SELECTED_CHATS, ids.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    private fun tdlibBaseDir(context: Context): File =
+        File(context.filesDir, "tdlib")
+
+    fun refreshCacheSize(context: Context) {
+        val filesDir = File(tdlibBaseDir(context), "files")
+        val bytes = if (filesDir.exists()) {
+            filesDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        } else 0L
+        _state.value = _state.value.copy(cacheSizeBytes = bytes)
+    }
+
+    fun initializeIfSaved(context: Context) {
+        appContext = context.applicationContext
+        refreshCacheSize(context)
+        val savedIds = loadSelectedChats(context)
+        _state.value = _state.value.copy(selectedChatIds = savedIds)
+
+        val apiId = prefs(context).getInt(KEY_API_ID, 0)
+        val apiHash = prefs(context).getString(KEY_API_HASH, "").orEmpty()
+        if (apiId > 0 && apiHash.isNotBlank()) {
+            if (client == null) {
+                startClient(context.applicationContext)
+            } else if (_state.value.stage == TgAuthStage.READY && _state.value.channels.isEmpty()) {
+                loadChannels()
+            }
+        } else {
+            _state.value = _state.value.copy(stage = TgAuthStage.NOT_CONFIGURED)
+        }
+    }
+
+    fun configureAndStart(context: Context, apiId: Int, apiHash: String) {
+        val app = context.applicationContext
+        appContext = app
+        val cleanHash = apiHash.trim()
+        if (apiId <= 0 || cleanHash.length < 16) {
+            _state.value = _state.value.copy(
+                stage = TgAuthStage.ERROR,
+                statusText = "請填寫有效的 API ID 與 API Hash"
+            )
+            return
+        }
+        prefs(app).edit()
+            .putInt(KEY_API_ID, apiId)
+            .putString(KEY_API_HASH, cleanHash)
+            .apply()
+        _state.value = _state.value.copy(
+            stage = TgAuthStage.CONNECTING,
+            statusText = "正在連接 Telegram..."
+        )
+        if (client == null) {
+            startClient(app)
+        } else {
+            sendTdlibParameters(app, apiId, cleanHash)
+        }
+    }
+
+    private fun startClient(app: Context) {
+        runCatching {
+            Client.setLogMessageHandler(0) { _, _ -> }
+            client = Client.create(
+                { obj -> handleUpdate(app, obj) },
+                null,
+                null
+            )
+        }.onFailure { err ->
+            _state.value = _state.value.copy(
+                stage = TgAuthStage.ERROR,
+                statusText = "初始化失敗：${err.message}"
+            )
+        }
+    }
+
+    private fun sendTdlibParameters(app: Context, apiId: Int, apiHash: String) {
+        val base = tdlibBaseDir(app)
+        val params = TdApi.SetTdlibParameters().apply {
+            useTestDc = false
+            databaseDirectory = File(base, "db").apply { mkdirs() }.absolutePath
+            filesDirectory = File(base, "files").apply { mkdirs() }.absolutePath
+            databaseEncryptionKey = ByteArray(0)
+            useFileDatabase = true
+            useChatInfoDatabase = true
+            useMessageDatabase = true
+            useSecretChats = false
+            this.apiId = apiId
+            this.apiHash = apiHash
+            systemLanguageCode = "zh"
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+            systemVersion = "Android ${Build.VERSION.RELEASE}"
+            applicationVersion = "1.0.0"
+        }
+        client?.send(params) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.ERROR,
+                    statusText = "參數錯誤：${result.message}"
+                )
+            }
+        }
+    }
+
+    private fun handleUpdate(app: Context, obj: TdApi.Object) {
+        when (obj) {
+            is TdApi.UpdateAuthorizationState -> handleAuthState(app, obj.authorizationState)
+            is TdApi.UpdateFile -> {
+                val file = obj.file
+                if (file.id == _state.value.activeDownloadFileId) {
+                    _state.value = _state.value.copy(
+                        activeDownloadBytes = file.local?.downloadedPrefixSize ?: file.local?.downloadedSize ?: 0L,
+                        activeDownloadTotal = file.expectedSize.takeIf { it > 0L } ?: file.size
+                    )
+                }
+                fileProgressListeners[file.id]?.invoke(file)
+                if (file.local?.isDownloadingCompleted == true) {
+                    refreshCacheSize(app)
+                }
+            }
+        }
+    }
+
+    private fun handleAuthState(app: Context, authState: TdApi.AuthorizationState) {
+        when (authState) {
+            is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                val apiId = prefs(app).getInt(KEY_API_ID, 0)
+                val apiHash = prefs(app).getString(KEY_API_HASH, "").orEmpty()
+                if (apiId > 0 && apiHash.isNotBlank()) {
+                    sendTdlibParameters(app, apiId, apiHash)
+                } else {
+                    _state.value = _state.value.copy(stage = TgAuthStage.NOT_CONFIGURED)
+                }
+            }
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.WAIT_PHONE,
+                    statusText = "請輸入手機號碼（含國際區號，如 +86... / +886...）"
+                )
+            }
+            is TdApi.AuthorizationStateWaitCode -> {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.WAIT_CODE,
+                    statusText = "驗證碼已發送至你的 Telegram 應用"
+                )
+            }
+            is TdApi.AuthorizationStateWaitPassword -> {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.WAIT_PASSWORD,
+                    statusText = "請輸入兩步驗證密碼"
+                )
+            }
+            is TdApi.AuthorizationStateReady -> {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.READY,
+                    statusText = "已連接"
+                )
+                fetchMe()
+                loadChannels()
+            }
+            is TdApi.AuthorizationStateClosed -> {
+                client = null
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.CLOSED,
+                    statusText = "會話已關閉"
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    fun sendPhone(phone: String) {
+        val clean = phone.trim()
+        if (clean.isEmpty()) return
+        _state.value = _state.value.copy(statusText = "正在發送驗證碼...")
+        client?.send(TdApi.SetAuthenticationPhoneNumber(clean, null)) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "發送失敗：${result.message}")
+            }
+        }
+    }
+
+    fun sendCode(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty()) return
+        _state.value = _state.value.copy(statusText = "正在驗證...")
+        client?.send(TdApi.CheckAuthenticationCode(clean)) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "驗證碼錯誤：${result.message}")
+            }
+        }
+    }
+
+    fun sendPassword(password: String) {
+        if (password.isEmpty()) return
+        _state.value = _state.value.copy(statusText = "正在驗證密碼...")
+        client?.send(TdApi.CheckAuthenticationPassword(password)) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "密碼錯誤：${result.message}")
+            }
+        }
+    }
+
+    fun logout(context: Context) {
+        client?.send(TdApi.LogOut()) {
+            chatCache.clear()
+            _state.value = TgUiState(
+                stage = TgAuthStage.NOT_CONFIGURED,
+                statusText = "已登出"
+            )
+            refreshCacheSize(context)
+        }
+    }
+
+    private fun fetchMe() {
+        client?.send(TdApi.GetMe()) { result ->
+            if (result is TdApi.User) {
+                myUserId = result.id
+                val username = result.usernames?.activeUsernames?.firstOrNull()
+                val label = if (!username.isNullOrBlank()) "@$username" else result.firstName.ifBlank { "Telegram" }
+                _state.value = _state.value.copy(accountLabel = label)
+            }
+        }
+    }
+
+    fun toggleChannelSelection(context: Context, chatId: Long) {
+        val current = _state.value.selectedChatIds.toMutableSet()
+        if (!current.add(chatId)) current.remove(chatId)
+        saveSelectedChats(context, current)
+        _state.value = _state.value.copy(selectedChatIds = current)
+    }
+
+    fun loadChannels() {
+        val c = client ?: return
+        _state.value = _state.value.copy(isLoadingChats = true)
+        c.send(TdApi.LoadChats(TdApi.ChatListMain(), 100)) {
+            c.send(TdApi.GetChats(TdApi.ChatListMain(), 100)) { chatsRes ->
+                if (chatsRes is TdApi.Chats) {
+                    val ids = chatsRes.chatIds
+                    if (ids.isEmpty()) {
+                        _state.value = _state.value.copy(isLoadingChats = false, channels = emptyList())
+                        return@send
+                    }
+                    val remaining = java.util.concurrent.atomic.AtomicInteger(ids.size)
+                    val found = java.util.Collections.synchronizedList(mutableListOf<TgChannelInfo>())
+                    for (chatId in ids) {
+                        c.send(TdApi.GetChat(chatId)) { chatRes ->
+                            if (chatRes is TdApi.Chat) {
+                                val isSaved = myUserId != 0L && chatRes.id == myUserId
+                                val isGroupOrChannel = chatRes.type is TdApi.ChatTypeSupergroup ||
+                                    chatRes.type is TdApi.ChatTypeBasicGroup
+                                if (isSaved || isGroupOrChannel) {
+                                    val info = TgChannelInfo(
+                                        id = chatRes.id,
+                                        title = if (isSaved) "收藏夾" else chatRes.title.ifBlank { "頻道" },
+                                        isSavedMessages = isSaved,
+                                        hasProtectedContent = chatRes.hasProtectedContent
+                                    )
+                                    chatCache[chatRes.id] = info
+                                    found.add(info)
+                                }
+                            }
+                            if (remaining.decrementAndGet() == 0) {
+                                val sorted = found.sortedWith(
+                                    compareByDescending<TgChannelInfo> { it.isSavedMessages }
+                                        .thenBy { it.title.lowercase() }
+                                )
+                                _state.value = _state.value.copy(
+                                    channels = sorted,
+                                    isLoadingChats = false
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    _state.value = _state.value.copy(isLoadingChats = false)
+                }
+            }
+        }
+    }
+
+    fun searchVideos(query: String, chatIdFilter: Long? = null) {
+        val c = client ?: return
+        val targets = when {
+            chatIdFilter != null -> listOf(chatIdFilter)
+            _state.value.selectedChatIds.isNotEmpty() -> _state.value.selectedChatIds.toList()
+            else -> _state.value.channels.map { it.id }.take(12)
+        }
+        if (targets.isEmpty()) {
+            _state.value = _state.value.copy(videos = emptyList(), isSearching = false)
+            return
+        }
+
+        _state.value = _state.value.copy(isSearching = true, statusText = "")
+        val remaining = java.util.concurrent.atomic.AtomicInteger(targets.size)
+        val results = java.util.Collections.synchronizedList(mutableListOf<TgVideoItem>())
+        val cleanQuery = query.trim()
+
+        for (cid in targets) {
+            val req = TdApi.SearchChatMessages(
+                cid,
+                null,
+                cleanQuery,
+                null,
+                0L,
+                0,
+                25,
+                TdApi.SearchMessagesFilterVideo()
+            )
+            c.send(req) { res ->
+                if (res is TdApi.FoundChatMessages) {
+                    val chatInfo = chatCache[cid]
+                    val chatTitle = chatInfo?.title ?: "頻道"
+                    val isProtected = chatInfo?.hasProtectedContent == true
+                    for (msg in res.messages.orEmpty()) {
+                        val content = msg.content
+                        if (content is TdApi.MessageVideo && content.video?.video != null) {
+                            val v = content.video
+                            val f = v.video
+                            val caption = content.caption?.text.orEmpty().trim()
+                            val displayTitle = v.fileName?.substringBeforeLast('.')
+                                ?.takeIf { it.isNotBlank() }
+                                ?: caption.lineSequence().firstOrNull()?.take(48)
+                                ?: "Video_${msg.id}"
+                            results.add(
+                                TgVideoItem(
+                                    id = "${cid}_${msg.id}",
+                                    chatId = cid,
+                                    chatTitle = chatTitle,
+                                    messageId = msg.id,
+                                    fileId = f.id,
+                                    title = displayTitle,
+                                    caption = caption,
+                                    durationSec = v.duration,
+                                    sizeBytes = f.expectedSize.takeIf { it > 0L } ?: f.size,
+                                    mimeType = v.mimeType.orEmpty().ifBlank { "video/mp4" },
+                                    localPath = f.local?.path.orEmpty(),
+                                    downloadedBytes = f.local?.downloadedPrefixSize ?: f.local?.downloadedSize ?: 0L,
+                                    isProtected = isProtected
+                                )
+                            )
+                        }
+                    }
+                }
+                if (remaining.decrementAndGet() == 0) {
+                    val sorted = results.sortedByDescending { it.messageId }
+                    _state.value = _state.value.copy(
+                        videos = sorted,
+                        isSearching = false,
+                        statusText = if (sorted.isEmpty()) "未找到相關視頻" else ""
+                    )
+                }
+            }
+        }
+    }
+
+    fun startStreamingDownload(
+        item: TgVideoItem,
+        onReadyToPlay: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (item.isProtected) {
+            onError("該頻道已開啟內容保護，無法調取播放")
+            return
+        }
+        val c = client ?: run {
+            onError("Telegram 尚未連接")
+            return
+        }
+
+        // If already cached locally, play immediately!
+        if (item.localPath.isNotBlank() && File(item.localPath).let { it.exists() && it.length() > 128 * 1024 }) {
+            onReadyToPlay(item.localPath)
+            return
+        }
+
+        _state.value = _state.value.copy(
+            activeDownloadFileId = item.fileId,
+            activeDownloadBytes = 0L,
+            activeDownloadTotal = item.sizeBytes,
+            statusText = "正在緩衝「${item.title}」..."
+        )
+
+        var launched = false
+        val listener: (TdApi.File) -> Unit = { file ->
+            val path = file.local?.path.orEmpty()
+            val prefix = file.local?.downloadedPrefixSize ?: file.local?.downloadedSize ?: 0L
+            val completed = file.local?.isDownloadingCompleted == true
+            val minReadyBytes = (2L * 1024L * 1024L).coerceAtMost((item.sizeBytes / 4L).coerceAtLeast(256L * 1024L))
+            if (!launched && path.isNotBlank() && (completed || prefix >= minReadyBytes)) {
+                launched = true
+                _state.value = _state.value.copy(statusText = "")
+                onReadyToPlay(path)
+            }
+            if (completed) {
+                fileProgressListeners.remove(item.fileId)
+            }
+        }
+        fileProgressListeners[item.fileId] = listener
+
+        c.send(TdApi.DownloadFile(item.fileId, 32, 0L, 0L, false)) { res ->
+            if (res is TdApi.File) {
+                listener(res)
+            } else if (res is TdApi.Error) {
+                fileProgressListeners.remove(item.fileId)
+                _state.value = _state.value.copy(
+                    activeDownloadFileId = 0,
+                    statusText = "緩衝失敗：${res.message}"
+                )
+                onError(res.message)
+            }
+        }
+    }
+
+    fun clearCache(context: Context) {
+        val filesDir = File(tdlibBaseDir(context), "files")
+        if (filesDir.exists()) {
+            filesDir.walkBottomDown().filter { it.isFile }.forEach { runCatching { it.delete() } }
+        }
+        refreshCacheSize(context)
+        _state.value = _state.value.copy(statusText = "緩存已清理")
+    }
+}

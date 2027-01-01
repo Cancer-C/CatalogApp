@@ -194,6 +194,7 @@ fun CatalogScreen(
     var showLuckyDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showLocalVideoDialog by remember { mutableStateOf(false) }
+    var showTelegramScreen by remember { mutableStateOf(false) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -330,6 +331,13 @@ fun CatalogScreen(
     if (showLocalVideoDialog) {
         LocalVideoDialog(
             onDismiss = { showLocalVideoDialog = false }
+        )
+        return
+    }
+
+    if (showTelegramScreen) {
+        TelegramScreen(
+            onDismiss = { showTelegramScreen = false }
         )
         return
     }
@@ -702,6 +710,10 @@ fun CatalogScreen(
                             }
                             "本地視頻" -> {
                                 showLocalVideoDialog = true
+                                ""
+                            }
+                            "Telegram 頻道" -> {
+                                showTelegramScreen = true
                                 ""
                             }
                             "設置" -> {
@@ -2293,6 +2305,7 @@ private fun MineTabContent(
         "我的清單" to Icons.Outlined.PlaylistAddCheck,
         "提交的磁鏈" to Icons.Outlined.Link,
         "本地視頻" to Icons.Outlined.VideoLibrary,
+        "Telegram 頻道" to Icons.Outlined.Send,
         "設置" to Icons.Outlined.Settings
     )
 

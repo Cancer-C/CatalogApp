@@ -1,0 +1,687 @@
+package com.example.avcatalog.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.avcatalog.data.TelegramManager
+import com.example.avcatalog.data.TgAuthStage
+import com.example.avcatalog.data.TgVideoItem
+import java.io.File
+import java.util.Locale
+
+private val TgBg = Color(0xFFFFFFFF)
+private val TgSurface = Color(0xFFF5F6F8)
+private val TgBlue = Color(0xFF2F7CF6)
+private val TgBlueSoft = Color(0xFFEBF2FE)
+private val TgBorder = Color(0xFFEAECEF)
+private val TgTextPrimary = Color(0xFF222222)
+private val TgTextSecondary = Color(0xFF6B7280)
+
+private fun formatTgSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val mb = bytes / (1024.0 * 1024.0)
+    val gb = mb / 1024.0
+    return if (gb >= 1.0) String.format(Locale.US, "%.2f GB", gb)
+    else String.format(Locale.US, "%.0f MB", mb.coerceAtLeast(1.0))
+}
+
+private fun formatTgDuration(sec: Int): String {
+    if (sec <= 0) return ""
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val s = sec % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+@Composable
+fun TelegramScreen(
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val state by TelegramManager.state.collectAsState()
+
+    var showSettings by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedChipChatId by remember { mutableStateOf<Long?>(null) }
+    var playingItem by remember { mutableStateOf<LocalVideoItem?>(null) }
+    var localError by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        TelegramManager.initializeIfSaved(context)
+    }
+
+    // Automatically open settings if not yet configured or logged out
+    LaunchedEffect(state.stage) {
+        if (state.stage == TgAuthStage.NOT_CONFIGURED ||
+            state.stage == TgAuthStage.WAIT_PHONE ||
+            state.stage == TgAuthStage.WAIT_CODE ||
+            state.stage == TgAuthStage.WAIT_PASSWORD
+        ) {
+            showSettings = true
+        } else if (state.stage == TgAuthStage.READY && state.videos.isEmpty() && !state.isSearching && state.channels.isNotEmpty()) {
+            TelegramManager.searchVideos(searchQuery, selectedChipChatId)
+        }
+    }
+
+    // Active Media3 player (reuses exact upgraded player!)
+    playingItem?.let { item ->
+        LocalVideoPlayerDialog(
+            queue = listOf(item),
+            initialIndex = 0,
+            onDismiss = { playingItem = null }
+        )
+        return
+    }
+
+    BackHandler {
+        if (showSettings && state.stage == TgAuthStage.READY) {
+            showSettings = false
+        } else {
+            onDismiss()
+        }
+    }
+
+    if (showSettings) {
+        TelegramSettingsPage(
+            state = state,
+            onBack = {
+                if (state.stage == TgAuthStage.READY) showSettings = false else onDismiss()
+            }
+        )
+        return
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = TgBg) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = TgTextPrimary)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Telegram 頻道", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TgTextPrimary)
+                    if (state.accountLabel.isNotBlank()) {
+                        Text(state.accountLabel, fontSize = 11.sp, color = TgTextSecondary)
+                    }
+                }
+                IconButton(onClick = {
+                    TelegramManager.loadChannels()
+                    TelegramManager.searchVideos(searchQuery, selectedChipChatId)
+                }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = TgTextSecondary)
+                }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "設置", tint = TgTextSecondary)
+                }
+            }
+            HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
+
+            // Search bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("輸入番號搜索（如 SSIS-123）", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = {
+                                searchQuery = ""
+                                TelegramManager.searchVideos("", selectedChipChatId)
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TgBlue,
+                        unfocusedBorderColor = TgBorder,
+                        focusedContainerColor = TgSurface,
+                        unfocusedContainerColor = TgSurface
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { TelegramManager.searchVideos(searchQuery, selectedChipChatId) },
+                    colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("搜索", fontSize = 13.sp)
+                }
+            }
+
+            // Channel filter chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedChipChatId == null,
+                    onClick = {
+                        selectedChipChatId = null
+                        TelegramManager.searchVideos(searchQuery, null)
+                    },
+                    label = { Text("全部頻道", fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = TgBlueSoft,
+                        selectedLabelColor = TgBlue
+                    )
+                )
+                state.channels.forEach { ch ->
+                    FilterChip(
+                        selected = selectedChipChatId == ch.id,
+                        onClick = {
+                            selectedChipChatId = ch.id
+                            TelegramManager.searchVideos(searchQuery, ch.id)
+                        },
+                        label = { Text(ch.title, fontSize = 12.sp, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TgBlueSoft,
+                            selectedLabelColor = TgBlue
+                        )
+                    )
+                }
+            }
+
+            // Active buffering bar
+            if (state.activeDownloadFileId != 0 && state.activeDownloadTotal > 0L) {
+                val frac = (state.activeDownloadBytes.toFloat() / state.activeDownloadTotal.toFloat()).coerceIn(0f, 1f)
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        color = TgBlue,
+                        trackColor = TgBlueSoft,
+                        modifier = Modifier.fillMaxWidth().height(3.dp)
+                    )
+                    Text(
+                        text = "${state.statusText} (${formatTgSize(state.activeDownloadBytes)} / ${formatTgSize(state.activeDownloadTotal)})",
+                        fontSize = 11.sp,
+                        color = TgBlue
+                    )
+                }
+            } else if (state.statusText.isNotBlank() || localError.isNotBlank()) {
+                Text(
+                    text = localError.ifBlank { state.statusText },
+                    fontSize = 12.sp,
+                    color = if (localError.isNotBlank()) Color(0xFFD32F2F) else TgTextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            // Video list
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.isSearching || state.isLoadingChats -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = TgBlue, modifier = Modifier.size(30.dp))
+                        }
+                    }
+
+                    state.videos.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.Send, contentDescription = null, tint = TgTextSecondary.copy(alpha = 0.4f), modifier = Modifier.size(44.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("暫未找到視頻，可輸入番號搜索或前往設置勾選頻道", fontSize = 13.sp, color = TgTextSecondary)
+                            }
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(state.videos, key = { it.id }) { item ->
+                                TgVideoRow(
+                                    item = item,
+                                    onPlay = {
+                                        localError = ""
+                                        TelegramManager.startStreamingDownload(
+                                            item = item,
+                                            onReadyToPlay = { path ->
+                                                playingItem = LocalVideoItem(
+                                                    id = "tg_${item.id}",
+                                                    title = item.title,
+                                                    uri = Uri.fromFile(File(path)),
+                                                    durationMs = item.durationSec * 1000L,
+                                                    sizeBytes = item.sizeBytes,
+                                                    modifiedMs = System.currentTimeMillis(),
+                                                    folderName = item.chatTitle,
+                                                    isOfflineDownload = false
+                                                )
+                                            },
+                                            onError = { err -> localError = err }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom cache status strip
+            HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TgSurface)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "緩存 ${formatTgSize(state.cacheSizeBytes).ifBlank { "0 MB" }} · 邊下邊播 Media3",
+                    fontSize = 12.sp,
+                    color = TgTextSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { TelegramManager.clearCache(context) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "清理緩存", tint = TgBlue, modifier = Modifier.size(16.dp))
+                    Text("清理", fontSize = 12.sp, color = TgBlue, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TgVideoRow(
+    item: TgVideoItem,
+    onPlay: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(TgSurface)
+            .clickable(onClick = onPlay)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(116.dp)
+                .height(70.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF334155)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (item.isProtected) Icons.Default.Lock else Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(28.dp)
+            )
+            val dur = formatTgDuration(item.durationSec)
+            if (dur.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xBB000000))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(dur, color = Color.White, fontSize = 10.sp)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = TgTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            val meta = listOf(item.chatTitle, formatTgSize(item.sizeBytes), "MP4")
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            Text(meta, fontSize = 11.sp, color = TgTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (item.isProtected) Color(0xFFE5E7EB) else TgBlue)
+                    .clickable(enabled = !item.isProtected, onClick = onPlay)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (item.isProtected) "受保護" else "播放",
+                    color = if (item.isProtected) TgTextSecondary else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelegramSettingsPage(
+    state: com.example.avcatalog.data.TgUiState,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var apiIdText by remember { mutableStateOf(TelegramManager.getSavedApiId(context)) }
+    var apiHashText by remember { mutableStateOf(TelegramManager.getSavedApiHash(context)) }
+    var phoneText by remember { mutableStateOf("") }
+    var codeText by remember { mutableStateOf("") }
+    var passwordText by remember { mutableStateOf("") }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = TgBg) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = TgTextPrimary)
+                }
+                Text("Telegram 連接設置", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TgTextPrimary)
+            }
+            HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Onboarding card
+                Surface(
+                    color = TgBlueSoft,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = null, tint = TgBlue, modifier = Modifier.size(20.dp))
+                        }
+                        Text(
+                            text = if (state.stage == TgAuthStage.READY) "已連接（${state.accountLabel}）" else "首次登錄（僅需一次）",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TgTextPrimary
+                        )
+                        Text(
+                            text = "登入後加密保存於本機私有目錄，不寫入程式碼，下次自動免登錄。",
+                            fontSize = 12.sp,
+                            color = TgTextSecondary,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+
+                if (state.statusText.isNotBlank()) {
+                    Text(state.statusText, fontSize = 12.sp, color = TgBlue)
+                }
+
+                if (state.stage != TgAuthStage.READY) {
+                    OutlinedTextField(
+                        value = apiIdText,
+                        onValueChange = { apiIdText = it.filter { c -> c.isDigit() } },
+                        label = { Text("API ID（my.telegram.org 申請）") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = apiHashText,
+                        onValueChange = { apiHashText = it },
+                        label = { Text("API Hash") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (state.stage == TgAuthStage.NOT_CONFIGURED || state.stage == TgAuthStage.ERROR || state.stage == TgAuthStage.CLOSED) {
+                        Button(
+                            onClick = {
+                                val id = apiIdText.trim().toIntOrNull() ?: 0
+                                TelegramManager.configureAndStart(context, id, apiHashText)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("初始化並連接", fontSize = 14.sp)
+                        }
+                    }
+
+                    if (state.stage == TgAuthStage.WAIT_PHONE) {
+                        OutlinedTextField(
+                            value = phoneText,
+                            onValueChange = { phoneText = it },
+                            label = { Text("手機號碼（含區號，如 +86... / +886...）") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { TelegramManager.sendPhone(phoneText) },
+                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("發送驗證碼", fontSize = 14.sp)
+                        }
+                    }
+
+                    if (state.stage == TgAuthStage.WAIT_CODE) {
+                        OutlinedTextField(
+                            value = codeText,
+                            onValueChange = { codeText = it },
+                            label = { Text("驗證碼") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { TelegramManager.sendCode(codeText) },
+                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("登入並連接", fontSize = 14.sp)
+                        }
+                    }
+
+                    if (state.stage == TgAuthStage.WAIT_PASSWORD) {
+                        OutlinedTextField(
+                            value = passwordText,
+                            onValueChange = { passwordText = it },
+                            label = { Text("兩步驗證密碼") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { TelegramManager.sendPassword(passwordText) },
+                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("驗證並登入", fontSize = 14.sp)
+                        }
+                    }
+                } else {
+                    HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("已選擇頻道（留空則默認搜索前 12 個）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TgTextPrimary)
+                        IconButton(onClick = { TelegramManager.loadChannels() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "刷新頻道", tint = TgBlue)
+                        }
+                    }
+
+                    state.channels.forEach { ch ->
+                        val checked = ch.id in state.selectedChatIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(TgSurface)
+                                .clickable { TelegramManager.toggleChannelSelection(context, ch.id) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { TelegramManager.toggleChannelSelection(context, ch.id) },
+                                colors = CheckboxDefaults.colors(checkedColor = TgBlue)
+                            )
+                            Icon(
+                                imageVector = if (ch.isSavedMessages) Icons.Default.Bookmark else Icons.Default.Send,
+                                contentDescription = null,
+                                tint = TgBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ch.title, fontSize = 13.sp, color = TgTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = if (ch.hasProtectedContent) "已開啟內容保護" else "ID: ${ch.id}",
+                                    fontSize = 11.sp,
+                                    color = if (ch.hasProtectedContent) Color(0xFFD97706) else TgTextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { TelegramManager.logout(context) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("登出 Telegram 帳號", color = Color(0xFFD32F2F))
+                    }
+                }
+
+                Text(
+                    text = "播放器直接調用內置 Media3，無網頁、無廣告、無驗證碼",
+                    fontSize = 11.sp,
+                    color = TgTextSecondary,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+    }
+}
