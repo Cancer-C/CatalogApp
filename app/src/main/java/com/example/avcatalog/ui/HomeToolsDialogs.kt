@@ -1161,15 +1161,125 @@ fun MagnetSearchDialog(
                 }
             }
 
+            var showQualityMenu by remember(activeFullscreenView) { mutableStateOf(false) }
+            var qualityOptions by remember(activeFullscreenView) {
+                mutableStateOf<List<Pair<String, Int>>>(listOf("自動" to -1))
+            }
+            var selectedQualityLabel by remember(activeFullscreenView) { mutableStateOf("自動") }
+
+            val jsFindHls = """
+                function findHlsInstance(v) {
+                    if (window.hls && Array.isArray(window.hls.levels)) return window.hls;
+                    if (v && v._hls && Array.isArray(v._hls.levels)) return v._hls;
+                    if (window.player && window.player.hls && Array.isArray(window.player.hls.levels)) return window.player.hls;
+                    var keys = Object.keys(window);
+                    for (var i = 0; i < keys.length; i++) {
+                        try {
+                            var obj = window[keys[i]];
+                            if (obj && typeof obj === 'object' && Array.isArray(obj.levels) && obj.levels.length > 0 && ('currentLevel' in obj)) {
+                                return obj;
+                            }
+                        } catch (e) {}
+                    }
+                    return null;
+                }
+            """.trimIndent()
+
+            fun detectVideoQualities() {
+                val js = """
+                    (function(){
+                        $jsFindHls
+                        var v = $jsGetVideo;
+                        var hls = findHlsInstance(v);
+                        var heights = {};
+                        var out = [];
+                        if (hls && Array.isArray(hls.levels) && hls.levels.length > 0) {
+                            for (var i = 0; i < hls.levels.length; i++) {
+                                var h = hls.levels[i] && hls.levels[i].height ? parseInt(hls.levels[i].height, 10) : 0;
+                                if (h > 0 && !heights[h]) { heights[h] = true; out.push(h); }
+                            }
+                        }
+                        if (out.length === 0 && window.player && window.player.config && window.player.config.quality && Array.isArray(window.player.config.quality.options)) {
+                            window.player.config.quality.options.forEach(function(q){
+                                var h = parseInt(q, 10);
+                                if (h > 0 && !heights[h]) { heights[h] = true; out.push(h); }
+                            });
+                        }
+                        if (out.length === 0) {
+                            var btns = document.querySelectorAll('[data-plyr="quality"]');
+                            for (var j = 0; j < btns.length; j++) {
+                                var val = parseInt(btns[j].getAttribute('value') || btns[j].getAttribute('data-value') || '0', 10);
+                                if (val > 0 && !heights[val]) { heights[val] = true; out.push(val); }
+                            }
+                        }
+                        out.sort(function(a, b){ return b - a; });
+                        return out.join(',');
+                    })();
+                """.trimIndent()
+                watchWebViewRef?.evaluateJavascript(js) { raw ->
+                    val cleaned = raw?.trim()?.trim('"').orEmpty()
+                    val parsed = cleaned.split(",")
+                        .mapNotNull { it.trim().toIntOrNull() }
+                        .filter { it > 0 }
+                        .distinct()
+                        .sortedDescending()
+                    qualityOptions = buildList {
+                        add("自動" to -1)
+                        parsed.forEach { h -> add("${h}p" to h) }
+                    }
+                }
+            }
+
+            fun applyVideoQuality(label: String, targetHeight: Int) {
+                selectedQualityLabel = label
+                showQualityMenu = false
+                hudInteractionTick++
+                val js = """
+                    (function(){
+                        $jsFindHls
+                        var v = $jsGetVideo;
+                        var hls = findHlsInstance(v);
+                        if (hls && Array.isArray(hls.levels) && hls.levels.length > 0) {
+                            if ($targetHeight <= 0) {
+                                hls.currentLevel = -1;
+                            } else {
+                                var bestIdx = -1;
+                                for (var i = 0; i < hls.levels.length; i++) {
+                                    var h = hls.levels[i] && hls.levels[i].height ? parseInt(hls.levels[i].height, 10) : 0;
+                                    if (h === $targetHeight) { bestIdx = i; break; }
+                                }
+                                if (bestIdx >= 0) {
+                                    hls.currentLevel = bestIdx;
+                                    hls.nextLevel = bestIdx;
+                                }
+                            }
+                        }
+                        if (window.player && typeof window.player.quality !== 'undefined') {
+                            try { window.player.quality = ($targetHeight <= 0 ? 0 : $targetHeight); } catch (e) {}
+                        }
+                        var btns = document.querySelectorAll('[data-plyr="quality"]');
+                        for (var j = 0; j < btns.length; j++) {
+                            var bv = parseInt(btns[j].getAttribute('value') || btns[j].getAttribute('data-value') || '0', 10);
+                            if (($targetHeight <= 0 && bv === 0) || bv === $targetHeight) {
+                                try { btns[j].click(); } catch (e) {}
+                                break;
+                            }
+                        }
+                    })();
+                """.trimIndent()
+                watchWebViewRef?.evaluateJavascript(js, null)
+            }
+
             LaunchedEffect(activeFullscreenView) {
+                detectVideoQualities()
                 while (true) {
                     pollVideoState()
                     kotlinx.coroutines.delay(500L)
                 }
             }
 
-            LaunchedEffect(showHud, hudInteractionTick, isVideoPaused) {
-                if (showHud && !isVideoPaused) {
+            LaunchedEffect(showHud, hudInteractionTick, isVideoPaused, showQualityMenu) {
+                if (showHud && !isVideoPaused && !showQualityMenu) {
                     kotlinx.coroutines.delay(4_000L)
                     showHud = false
                 }
@@ -1221,6 +1331,11 @@ fun MagnetSearchDialog(
                         .pointerInput(activeFullscreenView) {
                             detectTapGestures(
                                 onTap = { offset ->
+                                    if (showQualityMenu) {
+                                        showQualityMenu = false
+                                        hudInteractionTick++
+                                        return@detectTapGestures
+                                    }
                                     val cfg = PlayerGesturePrefs.load(context)
                                     val third = size.width / 3f
                                     if (offset.x in third..(third * 2f) && !cfg.pauseOnDoubleTap) {
@@ -1382,6 +1497,72 @@ fun MagnetSearchDialog(
                             color = Color.White,
                             fontSize = 12.sp
                         )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (showQualityMenu || selectedQualityLabel != "自動") ToolBlue else Color(0x44FFFFFF))
+                                .clickable {
+                                    if (!showQualityMenu) {
+                                        detectVideoQualities()
+                                    }
+                                    showQualityMenu = !showQualityMenu
+                                    hudInteractionTick++
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = selectedQualityLabel,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (showQualityMenu) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
+                                .padding(end = 20.dp, bottom = 68.dp)
+                                .width(136.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xEE18181B))
+                                .padding(vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            qualityOptions.forEach { (label, heightVal) ->
+                                val isSelected = label == selectedQualityLabel
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isSelected) Color(0x442F7CF6) else Color.Transparent)
+                                        .clickable { applyVideoQuality(label, heightVal) }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSelected) Color(0xFF90CAF9) else Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (isSelected) {
+                                        Text("✓", color = Color(0xFF90CAF9), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            if (qualityOptions.size <= 1) {
+                                Text(
+                                    text = "當前片源僅單一畫質",
+                                    color = Color(0x99FFFFFF),
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
