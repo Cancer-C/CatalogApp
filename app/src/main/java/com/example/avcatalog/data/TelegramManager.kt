@@ -330,6 +330,103 @@ object TelegramManager {
         _state.value = _state.value.copy(selectedChatIds = current)
     }
 
+    fun importChannelsBatch(context: Context, rawText: String, onDone: (Int, Int) -> Unit = { _, _ -> }) {
+        val c = client ?: run {
+            _state.value = _state.value.copy(statusText = "請先登入連接 Telegram")
+            onDone(0, 0)
+            return
+        }
+        val entries = rawText.split(Regex("[\\r\\n,;\\s]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (entries.isEmpty()) {
+            _state.value = _state.value.copy(statusText = "未識別到有效頻道 ID 或連結")
+            onDone(0, 0)
+            return
+        }
+
+        _state.value = _state.value.copy(statusText = "正在批量導入 ${entries.size} 項...")
+        val remaining = java.util.concurrent.atomic.AtomicInteger(entries.size)
+        val okCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val failCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val updatedIds = java.util.Collections.synchronizedSet(_state.value.selectedChatIds.toMutableSet())
+
+        fun finishOne() {
+            if (remaining.decrementAndGet() == 0) {
+                val finalIds = updatedIds.toSet()
+                saveSelectedChats(context, finalIds)
+                val mergedChannels = chatCache.values.sortedWith(
+                    compareByDescending<TgChannelInfo> { it.isSavedMessages }
+                        .thenBy { it.title.lowercase() }
+                )
+                val ok = okCount.get()
+                val fail = failCount.get()
+                _state.value = _state.value.copy(
+                    selectedChatIds = finalIds,
+                    channels = mergedChannels,
+                    statusText = if (fail > 0) "已導入 $ok 個頻道（失敗 $fail 個）" else "已成功導入 $ok 個頻道"
+                )
+                onDone(ok, fail)
+            }
+        }
+
+        for (entry in entries) {
+            val numericId = entry.toLongOrNull()
+            if (numericId != null) {
+                c.send(TdApi.GetChat(numericId)) { res ->
+                    if (res is TdApi.Chat) {
+                        val isSaved = myUserId != 0L && res.id == myUserId
+                        val info = TgChannelInfo(
+                            id = res.id,
+                            title = if (isSaved) "收藏夾" else res.title.ifBlank { "頻道" },
+                            isSavedMessages = isSaved,
+                            hasProtectedContent = res.hasProtectedContent
+                        )
+                        chatCache[res.id] = info
+                        updatedIds.add(res.id)
+                        okCount.incrementAndGet()
+                    } else {
+                        // Still save numeric ID in case chat metadata isn't cached yet
+                        updatedIds.add(numericId)
+                        failCount.incrementAndGet()
+                    }
+                    finishOne()
+                }
+            } else {
+                val username = entry
+                    .removePrefix("https://t.me/")
+                    .removePrefix("http://t.me/")
+                    .removePrefix("t.me/")
+                    .removePrefix("@")
+                    .substringBefore("/")
+                    .substringBefore("?")
+                    .trim()
+                if (username.isEmpty()) {
+                    failCount.incrementAndGet()
+                    finishOne()
+                } else {
+                    c.send(TdApi.SearchPublicChat(username)) { res ->
+                        if (res is TdApi.Chat) {
+                            val info = TgChannelInfo(
+                                id = res.id,
+                                title = res.title.ifBlank { "@$username" },
+                                isSavedMessages = false,
+                                hasProtectedContent = res.hasProtectedContent
+                            )
+                            chatCache[res.id] = info
+                            updatedIds.add(res.id)
+                            okCount.incrementAndGet()
+                        } else {
+                            failCount.incrementAndGet()
+                        }
+                        finishOne()
+                    }
+                }
+            }
+        }
+    }
+
     fun loadChannels() {
         val c = client ?: return
         _state.value = _state.value.copy(isLoadingChats = true)

@@ -237,42 +237,6 @@ fun TelegramScreen(
                 }
             }
 
-            // Channel filter chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = selectedChipChatId == null,
-                    onClick = {
-                        selectedChipChatId = null
-                        TelegramManager.searchVideos(searchQuery, null)
-                    },
-                    label = { Text("全部頻道", fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TgBlueSoft,
-                        selectedLabelColor = TgBlue
-                    )
-                )
-                state.channels.forEach { ch ->
-                    FilterChip(
-                        selected = selectedChipChatId == ch.id,
-                        onClick = {
-                            selectedChipChatId = ch.id
-                            TelegramManager.searchVideos(searchQuery, ch.id)
-                        },
-                        label = { Text(ch.title, fontSize = 12.sp, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = TgBlueSoft,
-                            selectedLabelColor = TgBlue
-                        )
-                    )
-                }
-            }
-
             // Active buffering bar
             if (state.activeDownloadFileId != 0 && state.activeDownloadTotal > 0L) {
                 val frac = (state.activeDownloadBytes.toFloat() / state.activeDownloadTotal.toFloat()).coerceIn(0f, 1f)
@@ -472,6 +436,7 @@ private fun TelegramSettingsPage(
     var phoneText by remember { mutableStateOf("") }
     var codeText by remember { mutableStateOf("") }
     var passwordText by remember { mutableStateOf("") }
+    var batchText by remember { mutableStateOf("") }
 
     Surface(modifier = Modifier.fillMaxSize(), color = TgBg) {
         Column(
@@ -621,12 +586,41 @@ private fun TelegramSettingsPage(
                     }
                 } else {
                     HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
+                    Text("批量導入頻道（每行一個）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TgTextPrimary)
+                    OutlinedTextField(
+                        value = batchText,
+                        onValueChange = { batchText = it },
+                        placeholder = { Text("支援 -1001234567890、@username 或 https://t.me/username", fontSize = 12.sp) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            TelegramManager.importChannelsBatch(context, batchText) { ok, _ ->
+                                if (ok > 0) batchText = ""
+                            }
+                        },
+                        enabled = batchText.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("批量導入並加入搜索", fontSize = 13.sp)
+                    }
+
+                    HorizontalDivider(color = TgBorder, thickness = 0.5.dp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("已選擇頻道（留空則默認搜索前 12 個）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TgTextPrimary)
+                        Text(
+                            text = "已導入 / 已選 ${state.selectedChatIds.size} 個頻道",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TgTextPrimary
+                        )
                         IconButton(onClick = { TelegramManager.loadChannels() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "刷新頻道", tint = TgBlue)
                         }
