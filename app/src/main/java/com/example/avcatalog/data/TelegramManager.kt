@@ -515,7 +515,7 @@ object TelegramManager {
     fun clearCache(context: Context) {
         val filesDir = File(tdlibBaseDir(context), "files")
         if (filesDir.exists()) {
-            filesDir.walkBottomDown().filter { it.isFile }.forEach { runCatching { it.delete() } }
+            filesDir.walkBottomUp().filter { it.isFile }.forEach { runCatching { it.delete() } }
         }
         refreshCacheSize(context)
         _state.value = _state.value.copy(statusText = "緩存已清理")
