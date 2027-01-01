@@ -635,13 +635,24 @@ fun NewsArticleReaderDialog(
             detected
         }
     }
-    val displayImages = remember(article, detail) {
-        val list = detail?.images.orEmpty()
-        if (list.isNotEmpty()) list else listOfNotNull(article.coverUrl.takeIf { it.isNotBlank() })
-    }
-    val displayParagraphs = remember(article, detail) {
-        val list = detail?.paragraphs.orEmpty()
-        if (list.isNotEmpty()) list else listOfNotNull(article.summary.takeIf { it.isNotBlank() })
+    val displayBlocks = remember(article, detail) {
+        val ordered = detail?.blocks.orEmpty()
+        if (ordered.isNotEmpty()) {
+            ordered
+        } else {
+            buildList {
+                article.coverUrl.takeIf { it.isNotBlank() }?.let {
+                    add(com.example.avcatalog.data.NewsContentBlock.ImageBlock(it))
+                }
+                val paras = detail?.paragraphs.orEmpty().ifEmpty {
+                    listOfNotNull(article.summary.takeIf { it.isNotBlank() })
+                }
+                paras.forEach { add(com.example.avcatalog.data.NewsContentBlock.TextBlock(it)) }
+                detail?.images.orEmpty()
+                    .filter { it != article.coverUrl }
+                    .forEach { add(com.example.avcatalog.data.NewsContentBlock.ImageBlock(it)) }
+            }
+        }
     }
 
     Dialog(
@@ -754,50 +765,35 @@ fun NewsArticleReaderDialog(
                         }
                     }
 
-                    displayImages.firstOrNull()?.let { firstImg ->
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(firstImg)
-                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                                .addHeader("Referer", refererOf(article.url))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = article.title,
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 320.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(NewsSurface)
-                        )
-                    }
-
-                    displayParagraphs.forEach { para ->
-                        Text(
-                            text = para,
-                            color = NewsTextPrimary,
-                            fontSize = 14.sp,
-                            lineHeight = 22.sp
-                        )
-                    }
-
-                    if (displayImages.size > 1) {
-                        displayImages.drop(1).take(8).forEach { imgUrl ->
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(imgUrl)
-                                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                                    .addHeader("Referer", refererOf(article.url))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 100.dp, max = 340.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(NewsSurface)
-                            )
+                    displayBlocks.forEach { block ->
+                        when (block) {
+                            is com.example.avcatalog.data.NewsContentBlock.TextBlock -> {
+                                Text(
+                                    text = block.text,
+                                    color = NewsTextPrimary,
+                                    fontSize = if (block.isHeading) 15.sp else 14.sp,
+                                    fontWeight = if (block.isHeading) FontWeight.Bold else FontWeight.Normal,
+                                    lineHeight = if (block.isHeading) 22.sp else 23.sp,
+                                    modifier = if (block.isHeading) Modifier.padding(top = 6.dp) else Modifier
+                                )
+                            }
+                            is com.example.avcatalog.data.NewsContentBlock.ImageBlock -> {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(block.url)
+                                        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                                        .addHeader("Referer", refererOf(article.url))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 100.dp, max = 360.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(NewsSurface)
+                                )
+                            }
                         }
                     }
                 }

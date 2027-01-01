@@ -48,11 +48,17 @@ data class NewsArticle(
     val extractedCodes: List<String> = emptyList()
 )
 
+sealed class NewsContentBlock {
+    data class TextBlock(val text: String, val isHeading: Boolean = false) : NewsContentBlock()
+    data class ImageBlock(val url: String) : NewsContentBlock()
+}
+
 data class NewsArticleDetail(
     val url: String,
     val paragraphs: List<String>,
     val images: List<String>,
-    val extractedCodes: List<String>
+    val extractedCodes: List<String>,
+    val blocks: List<NewsContentBlock> = emptyList()
 )
 
 data class NewsFeedResult(
@@ -926,39 +932,109 @@ object AvNewsFetcher {
             .firstOrNull { it.text().trim().length >= 40 }
             ?: doc.body()
 
+        val blocks = mutableListOf<NewsContentBlock>()
         val paragraphs = mutableListOf<String>()
+        val images = LinkedHashSet<String>()
         val seenText = HashSet<String>()
-        val pNodes = contentRoot?.select("p, h2, h3, li, tr, div.p").orEmpty()
-        for (node in pNodes) {
-            val txt = node.text().replace(Regex("\\s+"), " ").trim()
-            if (txt.length >= 6 && seenText.add(txt)) {
+
+        fun emitText(raw: String, isHeading: Boolean = false) {
+            val txt = raw.replace(Regex("\\s+"), " ").trim()
+            val minLen = if (isHeading) 2 else 6
+            if (txt.length >= minLen && seenText.add(txt) && paragraphs.size < 45) {
                 paragraphs += txt
-                if (paragraphs.size >= 35) break
-            }
-        }
-        if (paragraphs.isEmpty()) {
-            val fallbackText = contentRoot?.text().orEmpty().replace(Regex("\\s+"), " ").trim()
-            if (fallbackText.isNotBlank()) {
-                paragraphs += fallbackText.take(1500)
-            } else if (article.summary.isNotBlank()) {
-                paragraphs += article.summary
+                blocks += NewsContentBlock.TextBlock(text = txt, isHeading = isHeading)
             }
         }
 
-        val images = LinkedHashSet<String>()
-        if (article.coverUrl.isNotBlank() && isValidNewsImage(article.coverUrl)) {
-            images += article.coverUrl
-        }
-        contentRoot?.select("img")?.forEach { img ->
-            val src = listOf(
-                img.absUrl("data-src"),
-                img.absUrl("data-original"),
-                img.absUrl("data-lazy-src"),
-                img.absUrl("src")
-            ).firstOrNull { isValidNewsImage(it) }
-            if (src != null && images.size < 12) {
-                images += src
+        fun resolveImgUrl(img: org.jsoup.nodes.Element): String? = listOf(
+            img.absUrl("data-src"),
+            img.absUrl("data-original"),
+            img.absUrl("data-lazy-src"),
+            img.absUrl("src")
+        ).firstOrNull { isValidNewsImage(it) }
+
+        fun emitImage(src: String) {
+            if (isValidNewsImage(src) && images.size < 16 && images.add(src)) {
+                blocks += NewsContentBlock.ImageBlock(url = src)
             }
+        }
+
+        fun walkInlineParagraph(el: org.jsoup.nodes.Element) {
+            val buf = StringBuilder()
+            fun flushBuf() {
+                if (buf.isNotEmpty()) {
+                    emitText(buf.toString(), isHeading = false)
+                    buf.setLength(0)
+                }
+            }
+            for (child in el.childNodes()) {
+                when (child) {
+                    is org.jsoup.nodes.TextNode -> buf.append(child.text())
+                    is org.jsoup.nodes.Element -> {
+                        val tag = child.tagName().lowercase()
+                        when {
+                            tag == "img" -> {
+                                flushBuf()
+                                resolveImgUrl(child)?.let { emitImage(it) }
+                            }
+                            tag == "br" -> buf.append(' ')
+                            child.selectFirst("img") != null -> {
+                                flushBuf()
+                                walkInlineParagraph(child)
+                            }
+                            else -> buf.append(child.text()).append(' ')
+                        }
+                    }
+                }
+            }
+            flushBuf()
+        }
+
+        fun walkNode(node: org.jsoup.nodes.Node) {
+            if (paragraphs.size >= 45 && images.size >= 16) return
+            when (node) {
+                is org.jsoup.nodes.TextNode -> emitText(node.text())
+                is org.jsoup.nodes.Element -> {
+                    val tag = node.tagName().lowercase()
+                    when (tag) {
+                        "script", "style", "noscript", "iframe", "form", "button", "svg" -> Unit
+                        "img" -> resolveImgUrl(node)?.let { emitImage(it) }
+                        "h1", "h2", "h3", "h4" -> emitText(node.text(), isHeading = true)
+                        "p", "li", "blockquote", "figcaption" -> {
+                            if (node.selectFirst("img") != null) {
+                                walkInlineParagraph(node)
+                            } else {
+                                emitText(node.text())
+                            }
+                        }
+                        else -> {
+                            for (child in node.childNodes()) {
+                                walkNode(child)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (contentRoot != null) {
+            walkNode(contentRoot)
+        }
+
+        if (paragraphs.isEmpty()) {
+            val fallbackText = contentRoot?.text().orEmpty().replace(Regex("\\s+"), " ").trim()
+            if (fallbackText.isNotBlank()) {
+                emitText(fallbackText.take(1500))
+            } else if (article.summary.isNotBlank()) {
+                emitText(article.summary)
+            }
+        }
+
+        // Prepend cover image at top only if the article doesn't already lead with an image
+        val hasEarlyImage = blocks.take(2).any { it is NewsContentBlock.ImageBlock }
+        if (!hasEarlyImage && article.coverUrl.isNotBlank() && isValidNewsImage(article.coverUrl) && article.coverUrl !in images) {
+            images.add(article.coverUrl)
+            blocks.add(0, NewsContentBlock.ImageBlock(url = article.coverUrl))
         }
 
         val allText = buildString {
@@ -972,7 +1048,8 @@ object AvNewsFetcher {
             url = article.url,
             paragraphs = paragraphs,
             images = images.toList(),
-            extractedCodes = codes
+            extractedCodes = codes,
+            blocks = blocks
         )
     }
 
