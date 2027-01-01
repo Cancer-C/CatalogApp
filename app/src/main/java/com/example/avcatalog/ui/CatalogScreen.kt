@@ -2287,29 +2287,17 @@ private fun MineTabContent(
     onItemAction: (String) -> Unit
 ) {
     val menuItems = listOf(
-        "通知" to Icons.Outlined.Notifications,
-        "在線觀看" to Icons.Outlined.PlayCircle,
         "我的關注" to Icons.Outlined.Visibility,
         "我的收藏" to Icons.Outlined.FavoriteBorder,
         "我的清單" to Icons.Outlined.PlaylistAddCheck,
         "提交的磁鏈" to Icons.Outlined.Link,
-        "近期瀏覽" to Icons.Outlined.History,
-        "設置" to Icons.Outlined.Settings,
-        "幫助" to Icons.Outlined.HelpOutline,
-        "關於" to Icons.Outlined.Info
+        "設置" to Icons.Outlined.Settings
     )
 
     LazyColumn(modifier = Modifier.fillMaxSize().background(JdbSurface), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Column(modifier = Modifier.fillMaxWidth().background(JdbBg).padding(16.dp)) {
                 Text("本地庫用戶", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JdbTextPrimary)
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    StatCell("$favoritesCount", "我想看的")
-                    StatCell("$historyCount", "我看過的")
-                    StatCell("$codesCount", "本地番號")
-                    StatCell("$actressesCount", "本地演員")
-                }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
