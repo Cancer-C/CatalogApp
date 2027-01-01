@@ -1190,8 +1190,9 @@ private fun LocalVideoPlayerDialog(
                                     activePanel = PanelType.NONE
                                     return@detectTapGestures
                                 }
+                                val cfg = com.example.avcatalog.data.PlayerGesturePrefs.load(context)
                                 val third = size.width / 3f
-                                if (offset.x in third..(third * 2f)) {
+                                if (offset.x in third..(third * 2f) && !cfg.pauseOnDoubleTap) {
                                     togglePlayPause()
                                 } else {
                                     showControls = !showControls
@@ -1200,10 +1201,11 @@ private fun LocalVideoPlayerDialog(
                             },
                             onDoubleTap = { offset ->
                                 if (isLocked) return@detectTapGestures
+                                val cfg = com.example.avcatalog.data.PlayerGesturePrefs.load(context)
                                 val third = size.width / 3f
                                 when {
-                                    offset.x < third -> seekRelative(-30_000L)
-                                    offset.x > third * 2f -> seekRelative(30_000L)
+                                    offset.x < third -> seekRelative(-cfg.rewindSeconds * 1000L)
+                                    offset.x > third * 2f -> seekRelative(cfg.forwardSeconds * 1000L)
                                     else -> togglePlayPause()
                                 }
                             }
@@ -1290,16 +1292,18 @@ private fun LocalVideoPlayerDialog(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(62.dp)
                         .clip(CircleShape)
-                        .background(Color(0x88000000)),
+                        .background(Color(0x99000000)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        if (doubleTapSide < 0) Icons.Default.Replay30 else Icons.Default.Forward30,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(32.dp)
+                    val cfg = com.example.avcatalog.data.PlayerGesturePrefs.load(context)
+                    val label = if (doubleTapSide < 0) "-${cfg.rewindSeconds}s" else "+${cfg.forwardSeconds}s"
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

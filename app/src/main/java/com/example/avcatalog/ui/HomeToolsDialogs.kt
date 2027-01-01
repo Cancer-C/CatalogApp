@@ -63,9 +63,13 @@ import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MagnetItem
 import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.OnlineWatchSource
+import com.example.avcatalog.data.PlayerGesturePrefs
 import com.example.avcatalog.data.SearchTemplateConfig
 import com.example.avcatalog.data.VideoCodeEntity
 import com.example.avcatalog.data.WatchSourceStatus
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import android.webkit.WebSettings
 import kotlinx.coroutines.launch
 
@@ -1136,16 +1140,16 @@ fun MagnetSearchDialog(
                 )
 
                 // Dedicated touch-intercept layer ABOVE AndroidView so WebView/Plyr never sees dblclick
-                // and accidentally exits fullscreen. Splits landscape into 3 equal zones:
-                // Left third double-tap: -30s | Center third single-tap: play/pause | Right third double-tap: +30s
+                // and accidentally exits fullscreen. Splits landscape into 3 equal zones using user settings.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(activeFullscreenView) {
                             detectTapGestures(
                                 onTap = { offset ->
+                                    val cfg = PlayerGesturePrefs.load(context)
                                     val third = size.width / 3f
-                                    if (offset.x in third..(third * 2f)) {
+                                    if (offset.x in third..(third * 2f) && !cfg.pauseOnDoubleTap) {
                                         val willPause = !isVideoPaused
                                         isVideoPaused = willPause
                                         runVideoJs("if(v.paused){v.play();}else{v.pause();}")
@@ -1157,16 +1161,17 @@ fun MagnetSearchDialog(
                                     }
                                 },
                                 onDoubleTap = { offset ->
+                                    val cfg = PlayerGesturePrefs.load(context)
                                     val third = size.width / 3f
                                     when {
                                         offset.x < third -> {
-                                            runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-30)")
-                                            seekHint = "-30s"
+                                            runVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-${cfg.rewindSeconds})")
+                                            seekHint = "-${cfg.rewindSeconds}s"
                                             seekHintTick++
                                         }
                                         offset.x > third * 2f -> {
-                                            runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+30)")
-                                            seekHint = "+30s"
+                                            runVideoJs("var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.min(d,(v.currentTime||0)+${cfg.forwardSeconds})")
+                                            seekHint = "+${cfg.forwardSeconds}s"
                                             seekHintTick++
                                         }
                                         else -> {
@@ -2160,7 +2165,17 @@ fun SettingsDialog(
     onExportJson: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var editableUrl by remember(statsUrl) { mutableStateOf(statsUrl) }
+    var gestureConfig by remember { mutableStateOf(PlayerGesturePrefs.load(context)) }
+    var rewindText by remember { mutableStateOf(gestureConfig.rewindSeconds.toString()) }
+    var forwardText by remember { mutableStateOf(gestureConfig.forwardSeconds.toString()) }
+    val presets = listOf(5, 10, 15, 30, 60)
+
+    val updateGesture: (com.example.avcatalog.data.PlayerGestureConfig) -> Unit = { updated ->
+        gestureConfig = updated
+        PlayerGesturePrefs.save(context, updated)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2169,13 +2184,14 @@ fun SettingsDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 520.dp),
+                .heightIn(max = 640.dp),
             shape = RoundedCornerShape(14.dp),
             color = ToolBg
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -2190,6 +2206,119 @@ fun SettingsDialog(
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+
+                // Player gesture settings section
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("播放器手勢設置", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
+
+                    // Left double-tap rewind seconds
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("雙擊左側後退（秒）", fontSize = 13.sp, color = ToolTextPrimary)
+                            OutlinedTextField(
+                                value = rewindText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(3)
+                                    rewindText = digits
+                                    val sec = digits.toIntOrNull()?.coerceIn(1, 300)
+                                    if (sec != null) {
+                                        updateGesture(gestureConfig.copy(rewindSeconds = sec))
+                                    }
+                                },
+                                modifier = Modifier.width(84.dp),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                suffix = { Text("s", fontSize = 12.sp) }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            presets.forEach { sec ->
+                                val selected = gestureConfig.rewindSeconds == sec
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        rewindText = sec.toString()
+                                        updateGesture(gestureConfig.copy(rewindSeconds = sec))
+                                    },
+                                    label = { Text("${sec}秒", fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Right double-tap forward seconds
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("雙擊右側前進（秒）", fontSize = 13.sp, color = ToolTextPrimary)
+                            OutlinedTextField(
+                                value = forwardText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(3)
+                                    forwardText = digits
+                                    val sec = digits.toIntOrNull()?.coerceIn(1, 300)
+                                    if (sec != null) {
+                                        updateGesture(gestureConfig.copy(forwardSeconds = sec))
+                                    }
+                                },
+                                modifier = Modifier.width(84.dp),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                suffix = { Text("s", fontSize = 12.sp) }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            presets.forEach { sec ->
+                                val selected = gestureConfig.forwardSeconds == sec
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        forwardText = sec.toString()
+                                        updateGesture(gestureConfig.copy(forwardSeconds = sec))
+                                    },
+                                    label = { Text("${sec}秒", fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Center tap pause mode
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("中間區域暫停 / 播放", fontSize = 13.sp, color = ToolTextPrimary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !gestureConfig.pauseOnDoubleTap,
+                                onClick = { updateGesture(gestureConfig.copy(pauseOnDoubleTap = false)) },
+                                label = { Text("單擊暫停", fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = gestureConfig.pauseOnDoubleTap,
+                                onClick = { updateGesture(gestureConfig.copy(pauseOnDoubleTap = true)) },
+                                label = { Text("雙擊暫停", fontSize = 12.sp) }
+                            )
+                        }
+                        Text(
+                            text = "本地與在線全屏播放器均會即時生效",
+                            fontSize = 11.sp,
+                            color = ToolTextSecondary
+                        )
                     }
                 }
 
