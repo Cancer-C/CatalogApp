@@ -327,6 +327,13 @@ fun CatalogScreen(
         }
     }
 
+    if (showLocalVideoDialog) {
+        LocalVideoDialog(
+            onDismiss = { showLocalVideoDialog = false }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = JdbBg,
         topBar = {
@@ -932,12 +939,6 @@ fun CatalogScreen(
             onImportJson = onImportJson,
             onExportJson = onExportJson,
             onDismiss = { showSettingsDialog = false }
-        )
-    }
-
-    if (showLocalVideoDialog) {
-        LocalVideoDialog(
-            onDismiss = { showLocalVideoDialog = false }
         )
     }
 

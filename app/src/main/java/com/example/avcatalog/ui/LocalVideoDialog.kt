@@ -525,11 +525,9 @@ fun LocalVideoDialog(
         return
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
+    BackHandler(onBack = onDismiss)
+
+    Surface(
             modifier = Modifier
                 .fillMaxSize()
                 .background(LocalVideoBg),
@@ -741,7 +739,6 @@ fun LocalVideoDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -1151,21 +1148,11 @@ private fun LocalVideoPlayerDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (!isLocked) {
-                if (isFullscreen) isFullscreen = false else onDismiss()
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
-        )
-    ) {
-        Box(
+    Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
         ) {
             // Media3 PlayerView with TextureView (enables smooth mirroring + API 31+ color filter)
             AndroidView(
@@ -1853,5 +1840,4 @@ private fun LocalVideoPlayerDialog(
                 }
             }
         }
-    }
 }
