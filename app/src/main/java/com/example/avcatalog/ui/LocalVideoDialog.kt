@@ -1159,7 +1159,7 @@ private fun LocalVideoPlayerDialog(
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         Box(
@@ -1419,7 +1419,7 @@ private fun LocalVideoPlayerDialog(
                                 colors = listOf(Color(0xCC000000), Color.Transparent)
                             )
                         )
-                        .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
+                        .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1484,8 +1484,7 @@ private fun LocalVideoPlayerDialog(
                             )
                         )
                         .displayCutoutPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     // Progress slider row
                     Row(
@@ -1519,6 +1518,7 @@ private fun LocalVideoPlayerDialog(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(28.dp)
                                 .padding(horizontal = 8.dp)
                         )
                         Text(
@@ -1527,6 +1527,8 @@ private fun LocalVideoPlayerDialog(
                             fontSize = 11.sp
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     // Action row: Prev / Play-Pause / Next | (scrollable) Resize / Speed / Queue | (pinned) Fullscreen
                     Row(
