@@ -193,6 +193,7 @@ fun CatalogScreen(
     var showAnnouncementDialog by remember { mutableStateOf(false) }
     var showLuckyDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showLocalVideoDialog by remember { mutableStateOf(false) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -385,18 +386,7 @@ fun CatalogScreen(
             } else {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = JdbBg),
-                    title = { Text("我的", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
-                    actions = {
-                        IconButton(onClick = onOpenFetch) {
-                            Icon(Icons.Default.Tune, contentDescription = "源設置")
-                        }
-                        IconButton(onClick = onImportJson) {
-                            Icon(Icons.Default.Upload, contentDescription = "匯入")
-                        }
-                        IconButton(onClick = onExportJson) {
-                            Icon(Icons.Default.Download, contentDescription = "匯出")
-                        }
-                    }
+                    title = { Text("我的", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                 )
             }
         },
@@ -703,6 +693,10 @@ fun CatalogScreen(
                                 selectedTab = 0
                                 ""
                             }
+                            "本地視頻" -> {
+                                showLocalVideoDialog = true
+                                ""
+                            }
                             "設置" -> {
                                 showSettingsDialog = true
                                 ""
@@ -938,6 +932,12 @@ fun CatalogScreen(
             onImportJson = onImportJson,
             onExportJson = onExportJson,
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showLocalVideoDialog) {
+        LocalVideoDialog(
+            onDismiss = { showLocalVideoDialog = false }
         )
     }
 
@@ -2291,6 +2291,7 @@ private fun MineTabContent(
         "我的收藏" to Icons.Outlined.FavoriteBorder,
         "我的清單" to Icons.Outlined.PlaylistAddCheck,
         "提交的磁鏈" to Icons.Outlined.Link,
+        "本地視頻" to Icons.Outlined.VideoLibrary,
         "設置" to Icons.Outlined.Settings
     )
 
