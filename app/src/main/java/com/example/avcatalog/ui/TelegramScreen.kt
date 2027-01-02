@@ -115,6 +115,7 @@ fun TelegramScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedChipChatId by remember { mutableStateOf<Long?>(null) }
     var playingItem by remember { mutableStateOf<LocalVideoItem?>(null) }
+    var playingFileId by remember { mutableIntStateOf(0) }
     var localError by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -126,6 +127,7 @@ fun TelegramScreen(
         if (state.stage == TgAuthStage.NOT_CONFIGURED ||
             state.stage == TgAuthStage.WAIT_PHONE ||
             state.stage == TgAuthStage.WAIT_CODE ||
+            state.stage == TgAuthStage.WAIT_QR ||
             state.stage == TgAuthStage.WAIT_PASSWORD
         ) {
             showSettings = true
@@ -134,12 +136,19 @@ fun TelegramScreen(
         }
     }
 
-    // Active Media3 player (reuses exact upgraded player!)
+    // Active Media3 player (pure online stream, cleans temp fragments on exit)
     playingItem?.let { item ->
         LocalVideoPlayerDialog(
             queue = listOf(item),
             initialIndex = 0,
-            onDismiss = { playingItem = null }
+            onDismiss = {
+                val fid = playingFileId
+                playingItem = null
+                playingFileId = 0
+                if (fid > 0) {
+                    TelegramManager.stopOnlineStream(context, fid)
+                }
+            }
         )
         return
     }
@@ -290,17 +299,20 @@ fun TelegramScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(state.videos, key = { it.id }) { item ->
+                                val isThisDownloading = state.activeDownloadFileId == item.fileId
                                 TgVideoRow(
                                     item = item,
-                                    onPlay = {
+                                    isDownloading = isThisDownloading,
+                                    onWatchOnline = {
                                         localError = ""
-                                        TelegramManager.startStreamingDownload(
+                                        TelegramManager.prepareOnlineStream(
                                             item = item,
-                                            onReadyToPlay = { path ->
+                                            onReadyToPlay = { streamUrl ->
+                                                playingFileId = item.fileId
                                                 playingItem = LocalVideoItem(
                                                     id = "tg_${item.id}",
                                                     title = item.title,
-                                                    uri = Uri.fromFile(File(path)),
+                                                    uri = Uri.parse(streamUrl),
                                                     durationMs = item.durationSec * 1000L,
                                                     sizeBytes = item.sizeBytes,
                                                     modifiedMs = System.currentTimeMillis(),
@@ -308,6 +320,15 @@ fun TelegramScreen(
                                                     isOfflineDownload = false
                                                 )
                                             },
+                                            onError = { err -> localError = err }
+                                        )
+                                    },
+                                    onDownload = {
+                                        localError = ""
+                                        TelegramManager.downloadVideoToLocal(
+                                            context = context,
+                                            item = item,
+                                            onComplete = { /* statusText updated in state */ },
                                             onError = { err -> localError = err }
                                         )
                                     }
@@ -329,7 +350,7 @@ fun TelegramScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "緩存 ${formatTgSize(state.cacheSizeBytes).ifBlank { "0 MB" }} · 邊下邊播 Media3",
+                    text = "純在線觀看 · 退出自動清緩存（目前 ${formatTgSize(state.cacheSizeBytes).ifBlank { "0 MB" }}）",
                     fontSize = 12.sp,
                     color = TgTextSecondary
                 )
@@ -352,7 +373,9 @@ fun TelegramScreen(
 @Composable
 private fun TgVideoRow(
     item: TgVideoItem,
-    onPlay: () -> Unit
+    isDownloading: Boolean,
+    onWatchOnline: () -> Unit,
+    onDownload: () -> Unit
 ) {
     var thumbPath by remember(item.id) { mutableStateOf(item.thumbLocalPath) }
     val thumbBitmap = remember(thumbPath) {
@@ -376,7 +399,7 @@ private fun TgVideoRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(TgSurface)
-            .clickable(onClick = onPlay)
+            .clickable(enabled = !item.isProtected, onClick = onWatchOnline)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -402,18 +425,6 @@ private fun TgVideoRow(
                     tint = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.size(28.dp)
                 )
-            }
-            if (item.isCached) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF2E7D32))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text("已緩存", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
             }
             val dur = formatTgDuration(item.durationSec)
             if (dur.isNotBlank()) {
@@ -447,19 +458,40 @@ private fun TgVideoRow(
                 .joinToString(" · ")
             Text(meta, fontSize = 11.sp, color = TgTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (item.isProtected) Color(0xFFE5E7EB) else TgBlue)
-                    .clickable(enabled = !item.isProtected, onClick = onPlay)
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (item.isProtected) "受保護" else "播放",
-                    color = if (item.isProtected) TgTextSecondary else Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (item.isProtected) Color(0xFFE5E7EB) else TgBlue)
+                        .clickable(enabled = !item.isProtected, onClick = onWatchOnline)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (item.isProtected) "受保護" else "在線觀看",
+                        color = if (item.isProtected) TgTextSecondary else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (!item.isProtected) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isDownloading) TgBlueSoft else Color(0xFFE8EEF5))
+                            .clickable(enabled = !isDownloading, onClick = onDownload)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "下載中..." else "下載",
+                            color = TgBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }

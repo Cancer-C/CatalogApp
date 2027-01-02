@@ -1,14 +1,30 @@
 package com.example.avcatalog.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 enum class TgAuthStage {
     NOT_CONFIGURED,
@@ -695,46 +711,282 @@ object TelegramManager {
         }
     }
 
-    fun startStreamingDownload(
+    @Volatile
+    private var streamServerSocket: ServerSocket? = null
+
+    @Volatile
+    private var streamServerPort: Int = 0
+
+    private val streamExecutor = Executors.newCachedThreadPool()
+    private val activeStreamFiles = ConcurrentHashMap<Int, Pair<Long, String>>() // fileId -> (size, mime)
+
+    @Synchronized
+    private fun ensureStreamServerStarted(): Int {
+        val existing = streamServerSocket
+        if (existing != null && !existing.isClosed && streamServerPort > 0) {
+            return streamServerPort
+        }
+        val ss = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        streamServerSocket = ss
+        streamServerPort = ss.localPort
+        streamExecutor.execute {
+            while (!ss.isClosed) {
+                val sock = runCatching { ss.accept() }.getOrNull() ?: break
+                streamExecutor.execute { handleStreamSocket(sock) }
+            }
+        }
+        return streamServerPort
+    }
+
+    private fun fetchTdFileSync(fileId: Int, timeoutSec: Long = 10L): TdApi.File? {
+        val c = client ?: return null
+        val ref = AtomicReference<TdApi.File?>(null)
+        val latch = CountDownLatch(1)
+        c.send(TdApi.GetFile(fileId)) { res ->
+            if (res is TdApi.File) ref.set(res)
+            latch.countDown()
+        }
+        latch.await(timeoutSec, TimeUnit.SECONDS)
+        return ref.get()
+    }
+
+    private fun downloadTdChunkSync(fileId: Int, offset: Long, limit: Long, timeoutSec: Long = 22L): TdApi.File? {
+        val c = client ?: return null
+        val ref = AtomicReference<TdApi.File?>(null)
+        val latch = CountDownLatch(1)
+        c.send(TdApi.DownloadFile(fileId, 32, offset, limit, true)) { res ->
+            if (res is TdApi.File) ref.set(res)
+            latch.countDown()
+        }
+        latch.await(timeoutSec, TimeUnit.SECONDS)
+        return ref.get()
+    }
+
+    private fun handleStreamSocket(socket: Socket) {
+        socket.use { sock ->
+            runCatching {
+                sock.soTimeout = 25_000
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                val reqLine = reader.readLine() ?: return
+                val parts = reqLine.split(" ")
+                if (parts.size < 2) return
+                val method = parts[0].uppercase()
+                val rawPath = parts[1].substringBefore("?")
+                val fileId = rawPath.substringAfterLast("/").toIntOrNull() ?: return
+
+                var rangeHeader = ""
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isBlank()) break
+                    if (line.startsWith("Range:", ignoreCase = true)) {
+                        rangeHeader = line.substringAfter(":").trim()
+                    }
+                }
+
+                val meta = activeStreamFiles[fileId]
+                var totalSize = meta?.first ?: 0L
+                val mimeType = meta?.second?.ifBlank { "video/mp4" } ?: "video/mp4"
+                if (totalSize <= 0L) {
+                    val tdFile = fetchTdFileSync(fileId)
+                    totalSize = tdFile?.expectedSize?.takeIf { it > 0L } ?: tdFile?.size ?: 0L
+                }
+                if (totalSize <= 0L) {
+                    sock.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    return
+                }
+
+                var start = 0L
+                var end = totalSize - 1L
+                var isPartial = false
+                if (rangeHeader.startsWith("bytes=", ignoreCase = true)) {
+                    val spec = rangeHeader.substringAfter("=").substringBefore(",").trim()
+                    val dashIdx = spec.indexOf('-')
+                    if (dashIdx >= 0) {
+                        val sPart = spec.substring(0, dashIdx).trim()
+                        val ePart = spec.substring(dashIdx + 1).trim()
+                        if (sPart.isNotEmpty()) {
+                            start = sPart.toLongOrNull()?.coerceIn(0L, totalSize - 1L) ?: 0L
+                            end = ePart.toLongOrNull()?.coerceIn(start, totalSize - 1L) ?: (totalSize - 1L)
+                        } else if (ePart.isNotEmpty()) {
+                            val suffixLen = ePart.toLongOrNull() ?: 0L
+                            start = (totalSize - suffixLen).coerceAtLeast(0L)
+                            end = totalSize - 1L
+                        }
+                        isPartial = true
+                    }
+                }
+
+                val contentLength = (end - start + 1L).coerceAtLeast(0L)
+                val out = sock.getOutputStream()
+                val headerSb = StringBuilder()
+                if (isPartial) {
+                    headerSb.append("HTTP/1.1 206 Partial Content\r\n")
+                    headerSb.append("Content-Range: bytes $start-$end/$totalSize\r\n")
+                } else {
+                    headerSb.append("HTTP/1.1 200 OK\r\n")
+                }
+                headerSb.append("Content-Type: $mimeType\r\n")
+                headerSb.append("Accept-Ranges: bytes\r\n")
+                headerSb.append("Content-Length: $contentLength\r\n")
+                headerSb.append("Connection: close\r\n\r\n")
+                out.write(headerSb.toString().toByteArray(Charsets.US_ASCII))
+                out.flush()
+
+                if (method == "HEAD") return
+
+                var pos = start
+                val chunkSize = 512L * 1024L
+                val buf = ByteArray(64 * 1024)
+                while (pos <= end && !sock.isClosed) {
+                    val remaining = end - pos + 1L
+                    val reqLen = minOf(chunkSize, remaining)
+                    val tdFile = downloadTdChunkSync(fileId, pos, reqLen) ?: break
+                    val localPath = tdFile.local?.path.orEmpty()
+                    if (localPath.isBlank()) break
+                    val diskFile = File(localPath)
+                    if (!diskFile.exists()) break
+
+                    var bytesToSend = reqLen
+                    RandomAccessFile(diskFile, "r").use { raf ->
+                        raf.seek(pos)
+                        while (bytesToSend > 0L) {
+                            val toRead = minOf(buf.size.toLong(), bytesToSend).toInt()
+                            val n = raf.read(buf, 0, toRead)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            pos += n
+                            bytesToSend -= n
+                        }
+                    }
+                    out.flush()
+                    if (bytesToSend > 0L) break
+                }
+            }
+        }
+    }
+
+    /**
+     * Pure online playback via local HTTP Range proxy (no full pre-download, instant seeking,
+     * zero ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, and automatically cleaned up on player close).
+     */
+    fun prepareOnlineStream(
         item: TgVideoItem,
         onReadyToPlay: (String) -> Unit,
         onError: (String) -> Unit
     ) {
         if (item.isProtected) {
-            onError("該頻道已開啟內容保護，無法調取播放")
+            onError("該頻道已開啟內容保護，無法播放")
             return
         }
         val c = client ?: run {
             onError("Telegram 尚未連接")
             return
         }
+        _state.value = _state.value.copy(statusText = "正在連接電報在線串流...")
+        c.send(TdApi.GetFile(item.fileId)) { res ->
+            if (res is TdApi.File) {
+                val totalSize = res.expectedSize.takeIf { it > 0L }
+                    ?: res.size.takeIf { it > 0L }
+                    ?: item.sizeBytes
+                if (totalSize <= 0L) {
+                    _state.value = _state.value.copy(statusText = "")
+                    onError("無法獲取視頻大小，請嘗試點擊下載")
+                    return@send
+                }
+                val port = runCatching { ensureStreamServerStarted() }.getOrElse { err ->
+                    _state.value = _state.value.copy(statusText = "")
+                    onError("本地串流服務啟動失敗：${err.message}")
+                    return@send
+                }
+                activeStreamFiles[item.fileId] = totalSize to item.mimeType
+                _state.value = _state.value.copy(statusText = "")
+                onReadyToPlay("http://127.0.0.1:$port/tg/${item.fileId}")
+            } else if (res is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "")
+                onError("獲取視頻失敗：${res.message}")
+            }
+        }
+    }
 
-        // If already cached locally, play immediately!
-        if (item.localPath.isNotBlank() && File(item.localPath).let { it.exists() && it.length() > 128 * 1024 }) {
-            onReadyToPlay(item.localPath)
+    /**
+     * Cancels active online stream and deletes temporary TDLib fragments so no permanent cache remains.
+     */
+    fun stopOnlineStream(context: Context, fileId: Int) {
+        if (fileId <= 0) return
+        activeStreamFiles.remove(fileId)
+        val c = client ?: return
+        c.send(TdApi.CancelDownloadFile(fileId, false)) {
+            c.send(TdApi.DeleteFile(fileId)) {
+                refreshCacheSize(context)
+            }
+        }
+    }
+
+    /**
+     * Downloads the complete Telegram video and exports it to Movies/CatalogApp (or user's SAF folder),
+     * then removes TDLib's duplicate temp file.
+     */
+    fun downloadVideoToLocal(
+        context: Context,
+        item: TgVideoItem,
+        onComplete: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (item.isProtected) {
+            onError("該頻道已開啟內容保護，無法下載")
             return
         }
+        val c = client ?: run {
+            onError("Telegram 尚未連接")
+            return
+        }
+        val app = context.applicationContext
 
         _state.value = _state.value.copy(
             activeDownloadFileId = item.fileId,
             activeDownloadBytes = 0L,
             activeDownloadTotal = item.sizeBytes,
-            statusText = "正在緩衝「${item.title}」..."
+            statusText = "正在下載「${item.title}」..."
         )
 
-        var launched = false
+        var finished = false
+        val handleDone: (String) -> Unit = { localPath ->
+            if (!finished) {
+                finished = true
+                fileProgressListeners.remove(item.fileId)
+                streamExecutor.execute {
+                    val exportResult = exportDownloadedFile(app, File(localPath), item.title, item.mimeType)
+                    // Delete TDLib temp copy after successful export to avoid double storage usage
+                    if (exportResult.isSuccess) {
+                        c.send(TdApi.DeleteFile(item.fileId)) {
+                            refreshCacheSize(app)
+                        }
+                    }
+                    exportResult.fold(
+                        onSuccess = { msg ->
+                            _state.value = _state.value.copy(
+                                activeDownloadFileId = 0,
+                                statusText = msg
+                            )
+                            onComplete(msg)
+                        },
+                        onFailure = { err ->
+                            _state.value = _state.value.copy(
+                                activeDownloadFileId = 0,
+                                statusText = "導出失敗：${err.message}"
+                            )
+                            onError("導出失敗：${err.message}")
+                        }
+                    )
+                }
+            }
+        }
+
         val listener: (TdApi.File) -> Unit = { file ->
             val path = file.local?.path.orEmpty()
-            val prefix = file.local?.downloadedPrefixSize ?: file.local?.downloadedSize ?: 0L
             val completed = file.local?.isDownloadingCompleted == true
-            val minReadyBytes = (2L * 1024L * 1024L).coerceAtMost((item.sizeBytes / 4L).coerceAtLeast(256L * 1024L))
-            if (!launched && path.isNotBlank() && (completed || prefix >= minReadyBytes)) {
-                launched = true
-                _state.value = _state.value.copy(statusText = "")
-                onReadyToPlay(path)
-            }
-            if (completed) {
-                fileProgressListeners.remove(item.fileId)
+            if (completed && path.isNotBlank() && File(path).exists()) {
+                handleDone(path)
             }
         }
         fileProgressListeners[item.fileId] = listener
@@ -746,10 +998,71 @@ object TelegramManager {
                 fileProgressListeners.remove(item.fileId)
                 _state.value = _state.value.copy(
                     activeDownloadFileId = 0,
-                    statusText = "緩衝失敗：${res.message}"
+                    statusText = "下載失敗：${res.message}"
                 )
                 onError(res.message)
             }
+        }
+    }
+
+    private fun exportDownloadedFile(
+        context: Context,
+        sourceFile: File,
+        rawTitle: String,
+        mimeType: String
+    ): Result<String> = runCatching {
+        val ext = when {
+            mimeType.contains("webm", true) -> "webm"
+            mimeType.contains("mkv", true) || mimeType.contains("matroska", true) -> "mkv"
+            else -> "mp4"
+        }
+        val cleanMime = mimeType.ifBlank { "video/mp4" }
+        val safeTitle = rawTitle
+            .replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_")
+            .trim()
+            .take(40)
+            .ifBlank { "tg_video" }
+        val fileName = "${safeTitle}_${System.currentTimeMillis() % 100000}.$ext"
+
+        val treeUri = ShortVideoPrefs.loadDownloadTreeUri(context)
+        if (treeUri != null) {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            val createdUri = DocumentsContract.createDocument(context.contentResolver, parentDocUri, cleanMime, fileName)
+                ?: error("無法在自選目錄建立檔案")
+            context.contentResolver.openOutputStream(createdUri)?.use { out ->
+                FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+            } ?: error("無法寫入自選目錄")
+            return@runCatching "已下載至自選目錄：$fileName"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, cleanMime)
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CatalogApp")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error("無法建立系統媒體檔案")
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+            } ?: error("無法寫入系統媒體庫")
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "已下載至 Movies/CatalogApp：$fileName"
+        } else {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                "CatalogApp"
+            ).apply { mkdirs() }
+            val outFile = File(dir, fileName)
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(outFile).use { out -> input.copyTo(out) }
+            }
+            "已下載至 ${outFile.absolutePath}"
         }
     }
 
