@@ -41,7 +41,10 @@ data class TgVideoItem(
     val mimeType: String,
     val localPath: String,
     val downloadedBytes: Long,
-    val isProtected: Boolean
+    val isProtected: Boolean,
+    val thumbFileId: Int = 0,
+    val thumbLocalPath: String = "",
+    val isCached: Boolean = false
 )
 
 data class TgUiState(
