@@ -180,7 +180,8 @@ class OnlineSearchClient(private val context: Context) {
         val enCandidates = resolved.englishCandidates.distinct().take(3)
         var resolvedDisplayName = resolved.canonicalJapanese ?: q
 
-        // Phase A: Star lookup using Japanese candidates (most accurate & returns full actress catalog + covers)
+        // Phase A: Star lookup using Japanese candidates (only treat as exact star if name closely matches query)
+        var exactStarMatched = false
         for (jp in jpCandidates) {
             if (collectedCodes.isNotEmpty()) break
             val encodedJp = URLEncoder.encode(jp, "UTF-8")
@@ -194,7 +195,12 @@ class OnlineSearchClient(private val context: Context) {
                 errors = errors
             )
             if (found.isNotBlank()) {
-                resolvedDisplayName = found
+                val foldedFound = ScriptConverter.foldForMatch(found)
+                val foldedQ = ScriptConverter.foldForMatch(q)
+                if (foldedFound == foldedQ || foldedFound == ScriptConverter.foldForMatch(jp)) {
+                    resolvedDisplayName = found
+                    exactStarMatched = true
+                }
                 break
             }
         }
@@ -218,31 +224,38 @@ class OnlineSearchClient(private val context: Context) {
                         errors = errors
                     )
                     if (found.isNotBlank()) {
-                        resolvedDisplayName = found
+                        val foldedFound = ScriptConverter.foldForMatch(found)
+                        val foldedQ = ScriptConverter.foldForMatch(q)
+                        if (foldedFound == foldedQ) {
+                            resolvedDisplayName = found
+                            exactStarMatched = true
+                        }
                         break
                     }
                 }
             }
         }
 
-        // Phase C: General movie search & uncensored search (Japanese candidates first, then English)
-        if (collectedCodes.isEmpty()) {
+        // Phase C: ALWAYS run general movie title/keyword search (censored + uncensored)
+        // unless an exact actress match already returned a full catalog (>= 20 items).
+        if (!exactStarMatched || collectedCodes.size < 20) {
             val searchUrls = buildList {
-                for (jp in jpCandidates.take(3)) {
+                val rawEnc = URLEncoder.encode(q, "UTF-8")
+                add("$primaryOrigin/search/$rawEnc" to q)
+                add("$primaryOrigin/uncensored/search/$rawEnc" to q)
+                for (jp in jpCandidates.take(2)) {
                     val enc = URLEncoder.encode(jp, "UTF-8")
                     add("$primaryOrigin/search/$enc" to jp)
-                    add("$primaryOrigin/uncensored/searchstar/$enc" to jp)
                     add("$primaryOrigin/uncensored/search/$enc" to jp)
                 }
-                for (en in enCandidates.take(2)) {
+                for (en in enCandidates.take(1)) {
                     val enc = URLEncoder.encode(en, "UTF-8")
                     add("$primaryOrigin/en/search/$enc" to en)
-                    add("$primaryOrigin/en/uncensored/searchstar/$enc" to en)
                 }
             }.distinctBy { it.first }
 
             for ((url, term) in searchUrls) {
-                if (collectedCodes.isNotEmpty()) break
+                if (collectedCodes.size >= 40) break
                 if (url.contains("/searchstar/")) {
                     val found = fetchAndFollowStar(
                         searchUrl = url,
@@ -252,9 +265,8 @@ class OnlineSearchClient(private val context: Context) {
                         collectedActresses = collectedActresses,
                         errors = errors
                     )
-                    if (found.isNotBlank()) {
+                    if (found.isNotBlank() && ScriptConverter.foldForMatch(found) == ScriptConverter.foldForMatch(q)) {
                         resolvedDisplayName = found
-                        break
                     }
                 } else {
                     fetchText(url).fold(

@@ -391,19 +391,25 @@ fun CatalogScreen(
             }
             "日韓搜索", "日韓演員" -> {
                 val merged = linkedMapOf<String, VideoCodeEntity>()
-                codes.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-                allDiscoveryPool.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                val localPool = linkedMapOf<String, VideoCodeEntity>()
+                codes.filter(isJapanKoreaVideo).forEach { localPool.putIfAbsent(it.code.uppercase(), it) }
+                allDiscoveryPool.filter(isJapanKoreaVideo).forEach { localPool.putIfAbsent(it.code.uppercase(), it) }
                 extraRankBoardsByKey.values.flatten().filter(isJapanKoreaVideo).forEach {
-                    merged.putIfAbsent(it.code.uppercase(), it)
+                    localPool.putIfAbsent(it.code.uppercase(), it)
                 }
-                extraRankSearchResults.filter(isJapanKoreaVideo).forEach {
-                    merged.putIfAbsent(it.code.uppercase(), it)
-                }
-                merged.values.filter { item ->
+                localPool.values.filter { item ->
                     queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
                 }.sortedByDescending { item ->
                     JavBusFetcher.extractReleaseDate(item.title)
+                }.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+
+                // Always keep online multi-site search hits for 日韓搜索
+                if (activeResultMode == "日韓搜索") {
+                    extraRankSearchResults.filter(isJapanKoreaVideo).forEach {
+                        merged.putIfAbsent(it.code.uppercase(), it)
+                    }
                 }
+                merged.values.toList()
             }
             else -> {
                 val merged = linkedMapOf<String, VideoCodeEntity>()

@@ -835,10 +835,20 @@ fun MagnetSearchDialog(
                             "stripchat", "chaturbate", "livejasmin", "bongacams", "cam4", "myfreecams",
                             "myavlive", "xlovecam", "camwhores", "doppiocdn", "strpst", "rmhfrtnd",
                             "sacdnssedge", "exoclick", "exosrv", "realsrv", "magsrv", "tsyndicate",
-                            "popads", "popcash", "propellerads", "juicyads", "trafficjunky",
-                            "adsterra", "clickadilla", "hilltopads", "jads.co", "a-ads.com",
-                            "twinrdengine", "onclkds", "trackwilltrk", "xlivrdr", "mnaspm", "bngpt"
+                            "popads", "popcash", "propellerads", "juicyads", "trafficjunky", "trafficstars",
+                            "adsterra", "clickadilla", "hilltopads", "jads.co", "a-ads.com", "plugrush",
+                            "twinrdengine", "onclkds", "trackwilltrk", "xlivrdr", "mnaspm", "bngpt",
+                            "doubleclick.net", "googlesyndication", "googleadservices", "adservice.google",
+                            "googletagmanager", "google-analytics", "histats.com", "mc.yandex",
+                            "ero-advertising", "adserver", "popunder", "vast-ad", "preroll"
                         )
+                    }
+
+                    fun rootDomainOf(rawUrl: String): String {
+                        val host = runCatching { java.net.URL(rawUrl).host.lowercase() }.getOrDefault("")
+                        if (host.isBlank()) return ""
+                        val parts = host.split('.').filter { it.isNotBlank() }
+                        return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host
                     }
 
                     val cleanPlayerJs = """
@@ -848,6 +858,31 @@ fun MagnetSearchDialog(
                                 return;
                             }
                             window.__catalogCleanerRunning = true;
+
+                            // 1. Permanently neutralize popups and external ad redirects
+                            try {
+                                window.open = function() { return null; };
+                                var curRoot = (location.hostname || '').split('.').slice(-2).join('.');
+                                document.addEventListener('click', function(ev) {
+                                    var t = ev.target;
+                                    var a = t && t.closest ? t.closest('a[href]') : null;
+                                    if (!a) return;
+                                    var href = (a.getAttribute('href') || '').trim();
+                                    if (!href || href.indexOf('javascript:') === 0 || href === '#') return;
+                                    try {
+                                        var u = new URL(href, location.href);
+                                        var linkRoot = (u.hostname || '').split('.').slice(-2).join('.');
+                                        if (curRoot && linkRoot && linkRoot !== curRoot) {
+                                            ev.preventDefault();
+                                            ev.stopImmediatePropagation();
+                                            return false;
+                                        }
+                                        if (a.getAttribute('target') === '_blank') {
+                                            a.removeAttribute('target');
+                                        }
+                                    } catch (e) {}
+                                }, true);
+                            } catch (e) {}
 
                             function isCloudflarePage() {
                                 var t = (document.title || '').toLowerCase();
@@ -861,56 +896,107 @@ fun MagnetSearchDialog(
                                 var st = document.createElement('style');
                                 st.id = id;
                                 st.textContent = [
-                                    'iframe[src*="stripchat"], iframe[src*="chaturbate"], iframe[src*="livejasmin"], iframe[src*="bongacams"], iframe[src*="myavlive"], iframe[src*="xlovecam"], iframe[src*="doppiocdn"], iframe[src*="strpst"], iframe[src*="exoclick"], iframe[src*="magsrv"], iframe[src*="realsrv"], iframe[src*="tsyndicate"], iframe[src*="mnaspm"], iframe[src*="cams"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[src*="adsterra"], iframe[src*="popads"] { display: none !important; width: 0 !important; height: 0 !important; }',
-                                    'a[href*="stripchat"], a[href*="chaturbate"], a[href*="livejasmin"], a[href*="bongacams"], a[href*="myavlive"], a[href*="mnaspm"], a[href*="exoclick"], a[href*="tsyndicate"], a[href*="rmhfrtnd"], a[href*="strpst"] { display: none !important; }',
-                                    '.exo-native-widget, .live-cam, .live-cams, .cam-widget, .popunder, .ad-container, .ads-container, .ad-box, .ad-banner, .app-banner, .banner-ad, .floating-ad, .sticky-ad, [class*="exo-"], [id*="exo_"], [class*="livecam"], [id*="ts_ad"], [class*="pop-ad"] { display: none !important; }'
+                                    'iframe[src*="stripchat"], iframe[src*="chaturbate"], iframe[src*="livejasmin"], iframe[src*="bongacams"], iframe[src*="myavlive"], iframe[src*="xlovecam"], iframe[src*="doppiocdn"], iframe[src*="strpst"], iframe[src*="exoclick"], iframe[src*="magsrv"], iframe[src*="realsrv"], iframe[src*="tsyndicate"], iframe[src*="mnaspm"], iframe[src*="cams"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[src*="adsterra"], iframe[src*="popads"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"] { display: none !important; width: 0 !important; height: 0 !important; }',
+                                    'a[href*="stripchat"], a[href*="chaturbate"], a[href*="livejasmin"], a[href*="bongacams"], a[href*="myavlive"], a[href*="mnaspm"], a[href*="exoclick"], a[href*="tsyndicate"], a[href*="rmhfrtnd"], a[href*="strpst"], a[target="_blank"][href^="http"] { pointer-events: none !important; }',
+                                    '.exo-native-widget, .live-cam, .live-cams, .cam-widget, .popunder, .ad-container, .ads-container, .ad-box, .ad-banner, .app-banner, .banner-ad, .floating-ad, .sticky-ad, .video-ad, .preroll-ad, .ad-overlay, .vjs-ad-playing .vjs-ad-loading, [class*="exo-"], [id*="exo_"], [class*="livecam"], [id*="ts_ad"], [class*="pop-ad"], [class*="advert"], [id*="advert"], [class*="banner"], [id*="banner"] { display: none !important; }'
                                 ].join('\n');
                                 (document.head || document.documentElement).appendChild(st);
                             }
 
-                            function removeCamAndFixedOverlays(player) {
-                                // Kill any position:fixed/sticky overlays (bottom LIVE banners, sticky navbars) that don't contain the player
-                                var all = document.body ? document.body.querySelectorAll('div, section, aside, header, nav, footer, iframe') : [];
-                                for (var i = 0; i < all.length; i++) {
-                                    var el = all[i];
-                                    if (!el || el === document.body) continue;
-                                    if (player && (el === player || el.contains(player) || player.contains(el))) continue;
-                                    var cs = null;
-                                    try { cs = window.getComputedStyle(el); } catch (e) {}
-                                    if (cs && (cs.position === 'fixed' || cs.position === 'sticky')) {
-                                        el.style.setProperty('display', 'none', 'important');
-                                        continue;
-                                    }
-                                    // Kill dynamically injected LIVE/直播 cam widgets
-                                    var tag = (el.tagName || '').toLowerCase();
-                                    if (tag === 'iframe') {
-                                        var src = (el.getAttribute('src') || '').toLowerCase();
-                                        if (src.indexOf('live') !== -1 || src.indexOf('cam') !== -1 || src.indexOf('ads') !== -1 || src.indexOf('banner') !== -1) {
-                                            el.style.setProperty('display', 'none', 'important');
+                            var adTextRe = /黄果短剧|開元棋牌|开元棋牌|澳门官方|澳門官方|澳门新葡京|澳門新葡京|麻豆短剧|黄豆短剧|抖淫直播|乱轮直播|此视频有高清版本|免费观看高清|下载APP|下載APP|跳过广告|跳過廣告|棋牌送|真人荷官|彩票/i;
+
+                            function skipPrerollAds() {
+                                try {
+                                    // Click any skip-ad button immediately
+                                    var skips = document.querySelectorAll('[class*="skip"], [id*="skip"], .vjs-skip-ad, .ad-skip, button');
+                                    for (var s = 0; s < skips.length; s++) {
+                                        var btn = skips[s];
+                                        var txt = (btn.innerText || btn.textContent || '').trim();
+                                        if (/^(跳过|跳過|skip|关闭广告|關閉廣告)/i.test(txt)) {
+                                            try { btn.click(); } catch (e) {}
                                         }
                                     }
-                                }
-                                // Kill any widget containing LIVE / 直播 badges + ad links
-                                try {
-                                    var anchors = document.querySelectorAll('a[href], [onclick]');
-                                    for (var j = 0; j < anchors.length; j++) {
-                                        var a = anchors[j];
-                                        if (player && (a === player || a.contains(player) || player.contains(a))) continue;
-                                        var href = (a.getAttribute('href') || '').toLowerCase();
-                                        var oc = (a.getAttribute('onclick') || '').toLowerCase();
-                                        var combined = href + ' ' + oc;
-                                        if (/stripchat|chaturbate|livejasmin|bongacams|myavlive|mnaspm|exoclick|tsyndicate|rmhfrtnd|strpst|doppiocdn|sacdnssedge|cams\./.test(combined)) {
-                                            var box = a.closest('div, section, li') || a;
-                                            if (!(player && box.contains(player))) {
-                                                box.style.setProperty('display', 'none', 'important');
-                                            }
+                                    // Fast-forward obvious ad videos (short pre-roll / ad src)
+                                    var vids = document.querySelectorAll('video');
+                                    for (var i = 0; i < vids.length; i++) {
+                                        var v = vids[i];
+                                        var src = (v.currentSrc || v.src || '').toLowerCase();
+                                        var cls = ((v.className || '') + ' ' + (v.id || '')).toLowerCase();
+                                        var isAdVid = /preroll|vast|adserv|\/ads\/|\/gg\/|banner|promo/.test(src) ||
+                                            /preroll|ad-video|vjs-ad/.test(cls) ||
+                                            (vids.length > 1 && !isNaN(v.duration) && v.duration > 0 && v.duration <= 22);
+                                        if (isAdVid && !isNaN(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
+                                            v.muted = true;
+                                            v.currentTime = v.duration;
                                         }
                                     }
                                 } catch (e) {}
                             }
 
+                            function removeAdsAndOverlays(player) {
+                                var curRoot = (location.hostname || '').split('.').slice(-2).join('.');
+                                // Hide fixed/sticky overlays & ad text boxes outside player controls
+                                var all = document.body ? document.body.querySelectorAll('div, section, aside, header, nav, footer, iframe, a') : [];
+                                for (var i = 0; i < all.length; i++) {
+                                    var el = all[i];
+                                    if (!el || el === document.body) continue;
+                                    var cls = (el.className || '').toString().toLowerCase();
+                                    // Never hide native player control bars
+                                    if (/vjs-control|dplayer-controller|plyr__control|art-bottom|jw-control/.test(cls)) continue;
+                                    var containsPlayer = player && (el === player || el.contains(player));
+                                    var insidePlayer = player && player.contains(el);
+                                    if (containsPlayer) continue;
+
+                                    var cs = null;
+                                    try { cs = window.getComputedStyle(el); } catch (e) {}
+                                    if (!insidePlayer && cs && (cs.position === 'fixed' || cs.position === 'sticky')) {
+                                        el.style.setProperty('display', 'none', 'important');
+                                        continue;
+                                    }
+
+                                    // Inside player: kill overlay ad links/banners blocking the video or progress bar
+                                    if (insidePlayer) {
+                                        var tag = (el.tagName || '').toLowerCase();
+                                        var txt = (el.innerText || '').trim();
+                                        if (tag === 'a') {
+                                            var href = (el.getAttribute('href') || '').trim();
+                                            if (href.indexOf('http') === 0 && curRoot && href.indexOf(curRoot) === -1) {
+                                                el.style.setProperty('display', 'none', 'important');
+                                                continue;
+                                            }
+                                        }
+                                        if (txt.length > 0 && txt.length < 80 && adTextRe.test(txt)) {
+                                            el.style.setProperty('display', 'none', 'important');
+                                            continue;
+                                        }
+                                        if (cs && cs.position === 'absolute' && (tag === 'a' || el.querySelector('a[target="_blank"], img[src*="gif"]'))) {
+                                            if (!/vjs-|plyr|dplayer|art-|jw-/.test(cls)) {
+                                                el.style.setProperty('display', 'none', 'important');
+                                                continue;
+                                            }
+                                        }
+                                        continue;
+                                    }
+
+                                    // Outside player: kill ad iframes & ad text banners
+                                    var tagName = (el.tagName || '').toLowerCase();
+                                    if (tagName === 'iframe') {
+                                        var src = (el.getAttribute('src') || '').toLowerCase();
+                                        if (/live|cam|ads|banner|pop|doubleclick|syndication/.test(src)) {
+                                            el.style.setProperty('display', 'none', 'important');
+                                            continue;
+                                        }
+                                    }
+                                    var inner = (el.innerText || '').trim();
+                                    if (inner.length > 0 && inner.length < 140 && adTextRe.test(inner)) {
+                                        el.style.setProperty('display', 'none', 'important');
+                                    }
+                                }
+                            }
+
                             function findRealPlayer() {
-                                var direct = document.querySelector('.plyr, .video-player, #player, .video-js');
+                                var selectors = '.plyr, .video-player, #player, .video-js, .dplayer, .artplayer-app, .jwplayer, #video-play, #video_player, #html5video';
+                                var direct = document.querySelector(selectors);
                                 if (direct && direct.getBoundingClientRect().height >= 80) return direct;
                                 var videos = document.querySelectorAll('video');
                                 var best = null;
@@ -924,12 +1010,14 @@ fun MagnetSearchDialog(
                                         best = v;
                                     }
                                 }
-                                if (best) return best.closest('.plyr, .video-player, #player, .video-js, .aspect-w-16, .aspect-video') || best;
+                                if (best) {
+                                    return best.closest(selectors + ', .aspect-w-16, .aspect-video, .player-box, .video-box, .embed-responsive') || best;
+                                }
                                 var iframes = document.querySelectorAll('iframe');
                                 for (var j = 0; j < iframes.length; j++) {
                                     var ifr = iframes[j];
                                     var s = (ifr.getAttribute('src') || '').toLowerCase();
-                                    if ((s.indexOf('embed') !== -1 || s.indexOf('player') !== -1 || s.indexOf('stream') !== -1) &&
+                                    if ((s.indexOf('embed') !== -1 || s.indexOf('player') !== -1 || s.indexOf('stream') !== -1 || s.indexOf('dood') !== -1 || s.indexOf('voe') !== -1) &&
                                         ifr.getBoundingClientRect().height >= 120) {
                                         return ifr;
                                     }
@@ -938,46 +1026,33 @@ fun MagnetSearchDialog(
                             }
 
                             function findTitleElement() {
-                                return document.querySelector('.video-info .info-header .header-left h4, .video-info h4, main h1, article h1, h1.text-base, h1.title, h1');
+                                var cand = document.querySelector('.video-info .info-header .header-left h4, .video-info h4, main h1, article h1, h1.text-base, h1.title, .video-title, h1');
+                                if (cand && adTextRe.test(cand.innerText || '')) return null;
+                                return cand;
                             }
 
                             function runClean() {
                                 if (isCloudflarePage()) return;
                                 if (document.fullscreenElement || document.webkitFullscreenElement) return;
                                 ensureBaseStyle();
+                                skipPrerollAds();
 
                                 var player = findRealPlayer();
-                                removeCamAndFixedOverlays(player);
+                                removeAdsAndOverlays(player);
                                 if (!player) return;
 
-                                // Apply clean dark background and hide global chrome
                                 var cid = 'catalog-clean-player-style';
                                 if (!document.getElementById(cid)) {
                                     var st = document.createElement('style');
                                     st.id = cid;
                                     st.textContent = [
                                         'html, body { background: #111111 !important; color: #f5f5f5 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
-                                        'header, nav, footer, aside, .header, .site-header, .navbar, .footer, .site-footer, .sidebar, .breadcrumb, .comments, #comments, .related, .related-videos, #list_videos_related_videos, .video-tabs, .tab-content, .tags, .models, .sponsors, .share-buttons, .social, .action-buttons, .cookie-consent { display: none !important; }',
-                                        '.video-info .info-header .header-right, .video-info .info-header .header-left h6, .video-info .info-header .header-left p, .video-info .info-header .header-left small, .video-info .info-header .header-left .badge, .video-info .info-header .header-left .btn, .video-info > *:not(.info-header) { display: none !important; }'
+                                        'header, nav, footer, aside, .header, .site-header, .navbar, .footer, .site-footer, .sidebar, .breadcrumb, .comments, #comments, .related, .related-videos, #list_videos_related_videos, .video-tabs, .tab-content, .tags, .models, .sponsors, .share-buttons, .social, .action-buttons, .cookie-consent { display: none !important; }'
                                     ].join('\n');
                                     (document.head || document.documentElement).appendChild(st);
                                 }
 
-                                // Force player and its ancestor chain strictly visible and un-shifted
-                                var cur = player;
-                                while (cur && cur !== document.body && cur !== document.documentElement) {
-                                    cur.style.setProperty('display', 'block', 'important');
-                                    cur.style.setProperty('visibility', 'visible', 'important');
-                                    cur.style.setProperty('opacity', '1', 'important');
-                                    cur.style.setProperty('margin-top', '0', 'important');
-                                    cur.style.setProperty('padding-top', '0', 'important');
-                                    cur = cur.parentElement;
-                                }
-                                player.style.setProperty('width', '100%', 'important');
-                                player.style.setProperty('min-height', '210px', 'important');
-
                                 var title = findTitleElement();
-                                // Build whitelist of nodes strictly on the path to player or title
                                 var keep = new Set();
                                 function mark(el) {
                                     var n = el;
@@ -989,42 +1064,46 @@ fun MagnetSearchDialog(
                                 mark(player);
                                 if (title) mark(title);
 
-                                // Strictly hide every top-level section NOT containing player or title
-                                var bodyKids = document.body ? document.body.children : [];
-                                for (var k = 0; k < bodyKids.length; k++) {
-                                    var bk = bodyKids[k];
-                                    var bt = (bk.tagName || '').toLowerCase();
-                                    if (bt === 'script' || bt === 'style' || bt === 'link') continue;
-                                    if (keep.has(bk) || bk === player || (title && bk === title)) continue;
-                                    bk.style.setProperty('display', 'none', 'important');
+                                // Walk ALL ancestors of player up to document.body and hide EVERY sibling not on keep path!
+                                // This guarantees zero top/bottom ad banners and zero related-video grids on ALL sites (91Porny, RouVideo, SexKBJ, etc.)
+                                var anc = player;
+                                while (anc && anc !== document.documentElement) {
+                                    var parent = anc.parentElement;
+                                    if (parent) {
+                                        var kids = parent.children;
+                                        for (var k = 0; k < kids.length; k++) {
+                                            var ch = kids[k];
+                                            var ct = (ch.tagName || '').toLowerCase();
+                                            if (ct === 'script' || ct === 'style' || ct === 'link') continue;
+                                            if (keep.has(ch) || ch === player || (title && ch === title)) continue;
+                                            ch.style.setProperty('display', 'none', 'important');
+                                        }
+                                    }
+                                    if (anc !== document.body) {
+                                        anc.style.setProperty('display', 'block', 'important');
+                                        anc.style.setProperty('visibility', 'visible', 'important');
+                                        anc.style.setProperty('opacity', '1', 'important');
+                                        anc.style.setProperty('margin-top', '0', 'important');
+                                        anc.style.setProperty('padding-top', '0', 'important');
+                                        anc.style.setProperty('background', '#111111', 'important');
+                                    }
+                                    anc = parent;
                                 }
 
-                                // Strictly hide everything inside main content that is NOT player, title, or ancestor of them
+                                player.style.setProperty('width', '100%', 'important');
+                                player.style.setProperty('min-height', '220px', 'important');
+                                player.style.setProperty('margin-bottom', '14px', 'important');
+                                player.style.setProperty('position', 'relative', 'important');
+                                player.style.setProperty('z-index', '10', 'important');
+
                                 if (title) {
                                     title.style.setProperty('display', 'block', 'important');
                                     title.style.setProperty('color', '#f5f5f5', 'important');
                                     title.style.setProperty('font-size', '15px', 'important');
                                     title.style.setProperty('line-height', '1.45', 'important');
                                     title.style.setProperty('font-weight', '600', 'important');
-                                    title.style.setProperty('padding', '12px 14px', 'important');
+                                    title.style.setProperty('padding', '10px 14px', 'important');
                                     title.style.setProperty('margin', '0', 'important');
-
-                                    // Walk down shared container children: hide action bars (收藏/片单/下载/分享), LIVE cam grids, related lists, etc.
-                                    var common = title.parentElement;
-                                    var guard = 0;
-                                    while (common && common !== document.body && guard < 6) {
-                                        for (var c = 0; c < common.children.length; c++) {
-                                            var ch = common.children[c];
-                                            var ct = (ch.tagName || '').toLowerCase();
-                                            if (ct === 'script' || ct === 'style' || ct === 'link') continue;
-                                            if (ch === player || ch.contains(player) || player.contains(ch)) continue;
-                                            if (ch === title || ch.contains(title) || title.contains(ch)) continue;
-                                            if (keep.has(ch)) continue;
-                                            ch.style.setProperty('display', 'none', 'important');
-                                        }
-                                        common = common.parentElement;
-                                        guard++;
-                                    }
                                 }
 
                                 var urlNow = location.href || '';
@@ -1040,8 +1119,8 @@ fun MagnetSearchDialog(
                             var timer = setInterval(function() {
                                 runClean();
                                 count++;
-                                if (count >= 25) clearInterval(timer);
-                            }, 400);
+                                if (count >= 35) clearInterval(timer);
+                            }, 450);
                             try {
                                 var obs = new MutationObserver(function() {
                                     runClean();
@@ -1105,6 +1184,8 @@ fun MagnetSearchDialog(
                                 settings.databaseEnabled = true
                                 settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 settings.mediaPlaybackRequiresUserGesture = false
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
                                 settings.builtInZoomControls = true
@@ -1128,7 +1209,18 @@ fun MagnetSearchDialog(
                                         val u = request?.url?.toString().orEmpty()
                                         if (!(u.startsWith("http://") || u.startsWith("https://"))) return true
                                         val low = u.lowercase()
-                                        return adHostBlocklist.any { it in low }
+                                        if (adHostBlocklist.any { it in low }) return true
+                                        if (listOf("/go/", "/out/", "/click", "/pop", "/ads/", "adclick", "redirect", "google.com", "play.google").any { it in low }) {
+                                            return true
+                                        }
+                                        // Strictly lock main-frame navigation to the active video source's root domain
+                                        // so sites like SexKBJ can NEVER redirect out to Google or external ad sites!
+                                        val expectedRoot = rootDomainOf(view?.tag as? String ?: currentWatchUrl)
+                                        val targetRoot = rootDomainOf(u)
+                                        if (request?.isForMainFrame == true && expectedRoot.isNotBlank() && targetRoot.isNotBlank() && targetRoot != expectedRoot) {
+                                            return true
+                                        }
+                                        return false
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {

@@ -715,12 +715,15 @@ object FeatureToolsFetcher {
         val codeLow = query.lowercase()
         val noDash = codeLow.replace("-", "").replace("_", "")
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val isAvCode = looksLikeDirectAvCode(query) &&
-            !codeUp.startsWith("KBJ-") && !codeUp.startsWith("KPM-") &&
-            !codeUp.startsWith("XV-") && !codeUp.startsWith("XN-") &&
-            !codeUp.startsWith("XH-") && !codeUp.startsWith("EP-") &&
-            !codeUp.startsWith("RT-") && !codeUp.startsWith("PH-") &&
-            !codeUp.startsWith("ROU-") && !codeUp.startsWith("P87-")
+        val syntheticPrefixes = listOf(
+            "KBJ-", "KPM-", "XV-", "XN-", "XH-", "EP-", "RT-", "PH-",
+            "ROU-", "P87-", "91P-", "AVB-", "DRT-", "TNA-", "YP-", "PO-", "CN-", "EU-", "KR-"
+        )
+        val isSyntheticId = syntheticPrefixes.any { codeUp.startsWith(it) }
+        if (isSyntheticId && hits.isNotEmpty()) {
+            return@withContext hits.map { it.second }
+        }
+        val isAvCode = looksLikeDirectAvCode(query) && !isSyntheticId
 
         val probed: List<Pair<Int, OnlineWatchSource>?> = coroutineScope {
             val jobs = mutableListOf<kotlinx.coroutines.Deferred<Pair<Int, OnlineWatchSource>?>>()
@@ -853,8 +856,10 @@ object FeatureToolsFetcher {
                     val m = Regex("<a\\s+href=\"(https://sexkbj\\.com/[^\"]+/)\"[^>]*title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
                         .findAll(body)
                         .firstOrNull { match ->
-                            val u = match.groupValues[1]
-                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/")
+                            val u = match.groupValues[1].lowercase()
+                            val t = match.groupValues[2].lowercase()
+                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/") &&
+                                (codeLow in t || noDash in t.replace("-", "") || codeLow in u || (query.length >= 2 && query.lowercase() in t))
                         }
                     if (m != null) {
                         64 to OnlineWatchSource("SexKBJ", "韓國線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
@@ -870,8 +875,10 @@ object FeatureToolsFetcher {
                     val m = Regex("<a[^>]+href=\"(https://koreanpornmovie\\.com/[^\"]+/)\"[^>]*title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
                         .findAll(body)
                         .firstOrNull { match ->
-                            val u = match.groupValues[1]
-                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/")
+                            val u = match.groupValues[1].lowercase()
+                            val t = match.groupValues[2].lowercase()
+                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/") &&
+                                (codeLow in t || noDash in t.replace("-", "") || codeLow in u || (query.length >= 2 && query.lowercase() in t))
                         }
                     if (m != null) {
                         62 to OnlineWatchSource("KoreanPorn", "韓國線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
