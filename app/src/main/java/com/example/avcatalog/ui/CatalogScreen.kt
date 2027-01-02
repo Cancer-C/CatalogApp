@@ -1,5 +1,6 @@
 package com.example.avcatalog.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -195,7 +196,8 @@ fun CatalogScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showLocalVideoDialog by remember { mutableStateOf(false) }
     var showTelegramScreen by remember { mutableStateOf(false) }
-    var showNewsDialog by remember { mutableStateOf(false) }
+    var activeResultMode by remember { mutableStateOf<String?>(null) }
+    var activeResultActorSite by remember { mutableStateOf("") }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -315,6 +317,30 @@ fun CatalogScreen(
         }
     }
 
+    val searchResultCodes = remember(
+        codes, allDiscoveryPool, searchText, aliasVersion, activeResultMode, favorites.size
+    ) {
+        when (activeResultMode) {
+            "我的收藏" -> {
+                val favSet = favorites.toSet()
+                allDiscoveryPool.filter { it.code in favSet }
+            }
+            "我的關注" -> {
+                allDiscoveryPool.take(150)
+            }
+            else -> {
+                val merged = linkedMapOf<String, VideoCodeEntity>()
+                codes.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                allDiscoveryPool.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                merged.values.filter { item ->
+                    queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+                }.sortedByDescending { item ->
+                    JavBusFetcher.extractReleaseDate(item.title)
+                }
+            }
+        }
+    }
+
     val openActorMovies: (ActressEntity) -> Unit = { actor ->
         val cleanName = JavBusFetcher.cleanActressName(actor.name)
         val actorMatcher = nameResolver.buildLocalMatcher(cleanName)
@@ -322,11 +348,22 @@ fun CatalogScreen(
             actorMatcher(arrayOf(c.code, c.actressName, c.title, c.category))
         }
         searchText = cleanName
-        selectedTab = 0
-        homeSection = "全部"
-        if (localCount < 3) {
+        activeResultActorSite = actor.sourceSite
+        activeResultMode = "演員作品"
+        if (localCount < 8) {
             onSearchActor(cleanName, actor.sourceSite)
         }
+    }
+
+    val closeResultsView: () -> Unit = {
+        activeResultMode = null
+        activeResultActorSite = ""
+        searchText = ""
+        if (!isSearching) onDismissSearchStatus()
+    }
+
+    if (activeResultMode != null) {
+        BackHandler(onBack = closeResultsView)
     }
 
     if (showLocalVideoDialog) {
@@ -346,8 +383,75 @@ fun CatalogScreen(
     Scaffold(
         containerColor = JdbBg,
         topBar = {
-            if (selectedTab == 0) {
+            if (activeResultMode != null) {
+                Column(modifier = Modifier.background(JdbBg)) {
+                    TopSearchHeader(
+                        query = searchText,
+                        isSearching = isSearching,
+                        onQueryChange = {
+                            if (it != searchText && !isSearching) onDismissSearchStatus()
+                            searchText = it
+                        },
+                        onTriggerSearch = {
+                            if (searchText.isNotBlank()) {
+                                activeResultMode = "搜索結果"
+                                activeResultActorSite = ""
+                                onQuickSearch(searchText)
+                            }
+                        }
+                    )
+                    if (isSearching) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = JdbBlue,
+                            trackColor = JdbBlueSoft
+                        )
+                    }
+                    if (searchStatus.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(JdbBlueSoft)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = searchStatus,
+                                color = JdbBlue,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!isSearching) {
+                                Text(
+                                    text = "關閉",
+                                    color = JdbTextSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .clickable { onDismissSearchStatus() }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (selectedTab == 0) {
                 // Pure full-screen Douyin short video feed
+            } else if (selectedTab == 2) {
+                // 資訊 tab uses its own dedicated news search bar inside NewsFeedPanel
+                Column(modifier = Modifier.background(JdbBg).statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("資訊", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = JdbTextPrimary)
+                    }
+                }
             } else if (selectedTab != 4) {
                 Column(modifier = Modifier.background(JdbBg)) {
                     TopSearchHeader(
@@ -359,8 +463,8 @@ fun CatalogScreen(
                         },
                         onTriggerSearch = {
                             if (searchText.isNotBlank()) {
-                                selectedTab = 0
-                                homeSection = "全部"
+                                activeResultMode = "搜索結果"
+                                activeResultActorSite = ""
                                 onQuickSearch(searchText)
                             } else {
                                 onOpenFetch()
@@ -428,19 +532,21 @@ fun CatalogScreen(
                         val navItems = listOf(
                             Triple(0, "首頁", Icons.Default.Home),
                             Triple(1, "排行榜", Icons.Default.EmojiEvents),
-                            Triple(2, "類別", Icons.Default.Category),
+                            Triple(2, "資訊", Icons.Default.Article),
                             Triple(3, "演員", Icons.Default.Person),
                             Triple(4, "我的", Icons.Outlined.PersonOutline)
                         )
                         navItems.forEach { (idx, label, icon) ->
-                            val selected = selectedTab == idx
+                            val selected = activeResultMode == null && selectedTab == idx
                             val tint = if (selected) JdbBlue else JdbTextSecondary
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clickable {
-                                        if (idx in 1..3 && searchText.isNotBlank()) {
+                                        if (activeResultMode != null || searchText.isNotBlank()) {
+                                            activeResultMode = null
+                                            activeResultActorSite = ""
                                             searchText = ""
                                             if (!isSearching) onDismissSearchStatus()
                                         }
@@ -464,7 +570,30 @@ fun CatalogScreen(
                 .background(JdbBg)
                 .padding(padding)
         ) {
-            when (selectedTab) {
+            if (activeResultMode != null) {
+                SearchResultsPanel(
+                    modeTitle = activeResultMode.orEmpty(),
+                    query = searchText,
+                    codes = searchResultCodes,
+                    isSearching = isSearching,
+                    onBack = closeResultsView,
+                    onFetchOnline = {
+                        val q = searchText.trim()
+                        if (q.isNotBlank()) {
+                            if (activeResultMode == "演員作品") {
+                                onSearchActor(q, activeResultActorSite)
+                            } else {
+                                onQuickSearch(q)
+                            }
+                        }
+                    },
+                    onCardClick = { mv ->
+                        watchHistory.remove(mv.code)
+                        watchHistory.add(0, mv.code)
+                        detailItem = mv.toDetailItem()
+                    }
+                )
+            } else when (selectedTab) {
                 0 -> ShortVideoFeedScreen()
 
                 1 -> {
@@ -535,79 +664,37 @@ fun CatalogScreen(
                 }
 
                 2 -> {
-                    val activeCatKey = if (categoryGenreChip != "全部") "$categoryDomain|$categoryGenreChip" else categoryDomain
-                    val remoteCompositeCodes = categoryCodesByKey[activeCatKey].orEmpty()
-                    val remoteDomainCodes = categoryCodesByKey[categoryDomain].orEmpty()
-                    val remoteGenreFallback = if (categoryGenreChip != "全部" && remoteCompositeCodes.isEmpty()) {
-                        remoteDomainCodes.filter {
-                            it.category.contains(categoryGenreChip, ignoreCase = true) ||
-                                it.title.contains(categoryGenreChip, ignoreCase = true)
-                        }
-                    } else {
-                        emptyList()
-                    }
-                    val remoteCatCodes = when {
-                        categoryGenreChip == "全部" -> remoteDomainCodes
-                        remoteCompositeCodes.isNotEmpty() -> remoteCompositeCodes
-                        else -> remoteGenreFallback
-                    }
-                    val catCodes = remember(
-                        remoteCatCodes, codes, categoryDomain, categoryGenreChip,
-                        searchText, aliasVersion, sortDesc, advFilter
-                    ) {
-                        val localMatches = codes.filter { item ->
-                            val domainOk = when (categoryDomain) {
-                                "無碼" -> item.category.contains("無碼") || item.title.contains("無碼")
-                                "歐美" -> item.category.contains("歐美") || item.title.contains("歐美")
-                                "FC2" -> item.code.startsWith("FC2", ignoreCase = true) || item.category.contains("FC2")
-                                "動漫" -> item.category.contains("動漫") || item.title.contains("COS", ignoreCase = true) || item.title.contains("VR", ignoreCase = true)
-                                else -> !item.category.contains("無碼") && !item.code.startsWith("FC2", ignoreCase = true)
-                            }
-                            val genreOk = categoryGenreChip == "全部" ||
-                                item.category.contains(categoryGenreChip, ignoreCase = true) ||
-                                item.title.contains(categoryGenreChip, ignoreCase = true)
-                            domainOk && genreOk
-                        }
-                        val merged = linkedMapOf<String, VideoCodeEntity>()
-                        remoteCatCodes.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-                        localMatches.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-                        val filtered = merged.values.filter { item ->
-                            val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
-                            val actorOk = advActorMatcher == null || advActorMatcher(arrayOf(item.actressName, item.title))
-                            val studioOk = advFilter.studioFilter == "不限" || item.title.contains(advFilter.studioFilter, ignoreCase = true)
-                            val catOk = advFilter.selectedCategories.isEmpty() ||
-                                advFilter.selectedCategories.any { item.category.contains(it) || item.title.contains(it) }
-                            val condOk = "可播放" !in advFilter.selectedConditions ||
-                                item.detailUrl.isNotBlank() || item.sourceSite.isNotBlank()
-                            qOk && actorOk && studioOk && catOk && condOk
-                        }
-                        if (sortDesc || advFilter.sortBy == "發行日期") filtered else filtered.reversed()
-                    }
-                    LaunchedEffect(selectedTab, activeCatKey, remoteCatCodes.size) {
-                        val attemptKey = "cat_$activeCatKey"
-                        if (!isLoadingHub && remoteCatCodes.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
-                            autoAttemptedKeys[attemptKey] = true
-                            onRefreshCategory(categoryDomain, categoryGenreChip)
+                    LaunchedEffect(selectedTab) {
+                        if (newsArticles.isEmpty() && !isLoadingNews) {
+                            onRefreshNews()
                         }
                     }
-                    CategoryTabContent(
-                        domains = categoryDomains,
-                        selectedDomain = categoryDomain,
-                        onSelectDomain = { next ->
-                            categoryDomain = next
-                            categoryGenreChip = "全部"
+                    NewsFeedPanel(
+                        articles = filteredNews,
+                        allArticlesCountByCategory = newsCountsByCategory,
+                        allArticlesCountBySource = newsCountsBySource,
+                        selectedCategoryId = selectedNewsCategoryId,
+                        selectedSourceId = selectedNewsSourceId,
+                        isLoading = isLoadingNews,
+                        updatedAt = newsUpdatedAt,
+                        statusNote = newsStatusNote,
+                        newsQuery = newsQuery,
+                        isSearchingNews = isSearchingNews,
+                        onNewsQueryChange = { newsQuery = it },
+                        onSearchNewsOnline = onSearchNewsOnline,
+                        onSelectCategory = { cat ->
+                            selectedNewsCategoryId = cat
+                            selectedNewsSourceId = "all"
                         },
-                        genreChips = categoryGenreChips,
-                        selectedGenreChip = categoryGenreChip,
-                        onSelectGenreChip = { categoryGenreChip = it },
-                        codes = catCodes,
-                        isLoading = isLoadingHub,
-                        statusNote = hubStatusNote,
-                        sortDesc = sortDesc,
-                        onToggleSort = { sortDesc = !sortDesc },
-                        onRefresh = { onRefreshCategory(categoryDomain, categoryGenreChip) },
-                        onOpenFilter = { showAdvancedSheet = true },
-                        onCardClick = { detailItem = it.toDetailItem() }
+                        onSelectSource = { selectedNewsSourceId = it },
+                        onRefresh = onRefreshNews,
+                        onArticleClick = { readerArticle = it },
+                        onSearchKeyword = { kw ->
+                            searchText = kw
+                            activeResultActorSite = ""
+                            activeResultMode = "搜索結果"
+                            onQuickSearch(kw)
+                        }
                     )
                 }
 
@@ -643,14 +730,21 @@ fun CatalogScreen(
                     mineNotice = mineNotice,
                     onItemAction = { label ->
                         mineNotice = when (label) {
-                            "在線觀看" -> {
-                                magnetDialogInitialTab = 1
-                                magnetDialogTarget = "" to ""
+                            "我的關注" -> {
+                                activeResultMode = "我的關注"
                                 ""
                             }
-                            "我的關注" -> {
-                                homeSection = "我的關注"
-                                selectedTab = 0
+                            "我的收藏" -> {
+                                activeResultMode = "我的收藏"
+                                ""
+                            }
+                            "以圖識片" -> {
+                                imageRecognitionMode = "識片"
+                                ""
+                            }
+                            "找磁鏈" -> {
+                                magnetDialogInitialTab = 0
+                                magnetDialogTarget = "" to ""
                                 ""
                             }
                             "本地視頻" -> {
@@ -664,10 +758,6 @@ fun CatalogScreen(
                             "設置" -> {
                                 showSettingsDialog = true
                                 ""
-                            }
-                            "近期瀏覽" -> {
-                                selectedTab = 0
-                                "已切換至首頁，最近瀏覽 ${watchHistory.size} 條"
                             }
                             else -> "$label：本地端已記錄"
                         }
@@ -839,8 +929,8 @@ fun CatalogScreen(
             onSearchKeyword = { kw ->
                 readerArticle = null
                 searchText = kw
-                homeSection = "全部"
-                selectedTab = 0
+                activeResultActorSite = ""
+                activeResultMode = "搜索結果"
                 onQuickSearch(kw)
             }
         )
@@ -895,93 +985,18 @@ fun CatalogScreen(
             onSyncOnline = onSyncOnline,
             onImportJson = onImportJson,
             onExportJson = onExportJson,
-            onOpenNews = {
-                showSettingsDialog = false
-                if (newsArticles.isEmpty() && !isLoadingNews) onRefreshNews()
-                showNewsDialog = true
-            },
-            onOpenImageRecognition = {
-                showSettingsDialog = false
-                imageRecognitionMode = "識片"
-            },
-            onOpenMagnet = {
-                showSettingsDialog = false
-                magnetDialogInitialTab = 0
-                magnetDialogTarget = searchText.trim() to ""
-            },
-            onOpenSeries = {
-                showSettingsDialog = false
-                directoryExplorerTab = "系列"
-            },
-            onOpenStudios = {
-                showSettingsDialog = false
-                directoryExplorerTab = "片商"
-            },
             onDismiss = { showSettingsDialog = false }
         )
-    }
-
-    if (showNewsDialog) {
-        Dialog(
-            onDismissRequest = { showNewsDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(modifier = Modifier.fillMaxSize(), color = JdbBg) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("AV資訊", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JdbTextPrimary)
-                        IconButton(onClick = { showNewsDialog = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "關閉", tint = JdbTextPrimary)
-                        }
-                    }
-                    HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        NewsFeedPanel(
-                            articles = filteredNews,
-                            allArticlesCountByCategory = newsCountsByCategory,
-                            allArticlesCountBySource = newsCountsBySource,
-                            selectedCategoryId = selectedNewsCategoryId,
-                            selectedSourceId = selectedNewsSourceId,
-                            isLoading = isLoadingNews,
-                            updatedAt = newsUpdatedAt,
-                            statusNote = newsStatusNote,
-                            newsQuery = newsQuery,
-                            isSearchingNews = isSearchingNews,
-                            onNewsQueryChange = { newsQuery = it },
-                            onSearchNewsOnline = onSearchNewsOnline,
-                            onSelectCategory = { cat ->
-                                selectedNewsCategoryId = cat
-                                selectedNewsSourceId = "all"
-                            },
-                            onSelectSource = { selectedNewsSourceId = it },
-                            onRefresh = onRefreshNews,
-                            onArticleClick = { readerArticle = it },
-                            onSearchKeyword = { kw ->
-                                showNewsDialog = false
-                                searchText = kw
-                                selectedTab = 1
-                                onQuickSearch(kw)
-                            }
-                        )
-                    }
-                }
-            }
-        }
     }
 
     imageRecognitionMode?.let { recMode ->
         ImageRecognitionDialog(
             initialMode = recMode,
             onSearchKeyword = { kw ->
+                imageRecognitionMode = null
                 searchText = kw
-                homeSection = "全部"
-                selectedTab = 0
+                activeResultActorSite = ""
+                activeResultMode = "搜索結果"
                 onQuickSearch(kw)
             },
             onDismiss = { imageRecognitionMode = null }
@@ -1000,9 +1015,10 @@ fun CatalogScreen(
                 detailItem = mv.toDetailItem()
             },
             onSearchKeyword = { kw ->
+                directoryExplorerTab = null
                 searchText = kw
-                homeSection = "全部"
-                selectedTab = 0
+                activeResultActorSite = ""
+                activeResultMode = "搜索結果"
                 onQuickSearch(kw)
             },
             onDismiss = { directoryExplorerTab = null }
@@ -2312,6 +2328,102 @@ private fun HubEmptyState(
 }
 
 @Composable
+private fun SearchResultsPanel(
+    modeTitle: String,
+    query: String,
+    codes: List<VideoCodeEntity>,
+    isSearching: Boolean,
+    onBack: () -> Unit,
+    onFetchOnline: () -> Unit,
+    onCardClick: (VideoCodeEntity) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(JdbBg)) {
+        // Header strip with Back button, title + count, and online fetch button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JdbSurface)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "返回",
+                    tint = JdbTextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text("返回", fontSize = 13.sp, color = JdbTextPrimary, fontWeight = FontWeight.Medium)
+            }
+            val headerLabel = if (query.isNotBlank()) "$modeTitle · $query" else modeTitle
+            Text(
+                text = "$headerLabel (${codes.size})",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = JdbTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (query.isNotBlank()) {
+                Text(
+                    text = if (isSearching) "檢索中..." else "在線檢索",
+                    fontSize = 12.sp,
+                    color = if (isSearching) JdbTextSecondary else JdbBlue,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !isSearching, onClick = onFetchOnline)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+        HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+
+        if (codes.isEmpty()) {
+            HubEmptyState(
+                message = if (isSearching) {
+                    "正在在線檢索「$query」相關作品，請稍候..."
+                } else if (query.isNotBlank()) {
+                    "本地暫未找到「$query」相關作品，可點擊下方在線檢索"
+                } else {
+                    "暫無相關記錄"
+                },
+                buttonText = if (query.isNotBlank()) "在線檢索「$query」" else "返回",
+                isLoading = isSearching,
+                onAction = {
+                    if (query.isNotBlank()) onFetchOnline() else onBack()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(codes, key = { "${it.id}_${it.code}" }) { item ->
+                    MovieTwoColCard(
+                        item = item,
+                        rankNumber = null,
+                        onClick = { onCardClick(item) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MineTabContent(
     actressesCount: Int,
     codesCount: Int,
@@ -2323,8 +2435,8 @@ private fun MineTabContent(
     val menuItems = listOf(
         "我的關注" to Icons.Outlined.Visibility,
         "我的收藏" to Icons.Outlined.FavoriteBorder,
-        "我的清單" to Icons.Outlined.PlaylistAddCheck,
-        "提交的磁鏈" to Icons.Outlined.Link,
+        "以圖識片" to Icons.Outlined.ImageSearch,
+        "找磁鏈" to Icons.Outlined.Link,
         "本地視頻" to Icons.Outlined.VideoLibrary,
         "Telegram 頻道" to Icons.Outlined.Send,
         "設置" to Icons.Outlined.Settings

@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -43,11 +44,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2417,18 +2421,12 @@ fun SettingsDialog(
     onSyncOnline: (String) -> Unit,
     onImportJson: () -> Unit,
     onExportJson: () -> Unit,
-    onOpenNews: () -> Unit = {},
-    onOpenImageRecognition: () -> Unit = {},
-    onOpenMagnet: () -> Unit = {},
-    onOpenSeries: () -> Unit = {},
-    onOpenStudios: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var gestureConfig by remember { mutableStateOf(PlayerGesturePrefs.load(context)) }
     var rewindText by remember { mutableStateOf(gestureConfig.rewindSeconds.toString()) }
     var forwardText by remember { mutableStateOf(gestureConfig.forwardSeconds.toString()) }
-    val presets = listOf(5, 10, 15, 30, 60)
 
     val updateGesture: (com.example.avcatalog.data.PlayerGestureConfig) -> Unit = { updated ->
         gestureConfig = updated
@@ -2441,248 +2439,280 @@ fun SettingsDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(max = 640.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = ToolBg
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 580.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = ToolBg,
+            shadowElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Settings, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
-                        Text("設置", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = ToolTextPrimary)
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
-                    }
-                }
-
-                HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
-
-                // Quick entries moved from Home top bar
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("功能入口", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-                    val entriesRow1 = listOf(
-                        "AV資訊" to onOpenNews,
-                        "識片" to onOpenImageRecognition,
-                        "找磁鏈" to onOpenMagnet
-                    )
-                    val entriesRow2 = listOf(
-                        "系列" to onOpenSeries,
-                        "片商" to onOpenStudios
-                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        entriesRow1.forEach { (label, action) ->
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onDismiss()
-                                        action()
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = ToolSurface,
-                                border = BorderStroke(0.5.dp, ToolBorder)
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = ToolTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        entriesRow2.forEach { (label, action) ->
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onDismiss()
-                                        action()
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = ToolSurface,
-                                border = BorderStroke(0.5.dp, ToolBorder)
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = ToolTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
-
-                // Player gesture settings section
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("播放器手勢設置", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-
-                    // Left double-tap rewind seconds
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ToolBlueSoft),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("雙擊左側後退（秒）", fontSize = 13.sp, color = ToolTextPrimary)
-                            OutlinedTextField(
-                                value = rewindText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter { it.isDigit() }.take(3)
-                                    rewindText = digits
-                                    val sec = digits.toIntOrNull()?.coerceIn(1, 300)
-                                    if (sec != null) {
-                                        updateGesture(gestureConfig.copy(rewindSeconds = sec))
-                                    }
-                                },
-                                modifier = Modifier.width(84.dp),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                suffix = { Text("s", fontSize = 12.sp) }
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            presets.forEach { sec ->
-                                val selected = gestureConfig.rewindSeconds == sec
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        rewindText = sec.toString()
-                                        updateGesture(gestureConfig.copy(rewindSeconds = sec))
-                                    },
-                                    label = { Text("${sec}秒", fontSize = 12.sp) }
-                                )
-                            }
-                        }
-                    }
-
-                    // Right double-tap forward seconds
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("雙擊右側前進（秒）", fontSize = 13.sp, color = ToolTextPrimary)
-                            OutlinedTextField(
-                                value = forwardText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter { it.isDigit() }.take(3)
-                                    forwardText = digits
-                                    val sec = digits.toIntOrNull()?.coerceIn(1, 300)
-                                    if (sec != null) {
-                                        updateGesture(gestureConfig.copy(forwardSeconds = sec))
-                                    }
-                                },
-                                modifier = Modifier.width(84.dp),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                suffix = { Text("s", fontSize = 12.sp) }
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            presets.forEach { sec ->
-                                val selected = gestureConfig.forwardSeconds == sec
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        forwardText = sec.toString()
-                                        updateGesture(gestureConfig.copy(forwardSeconds = sec))
-                                    },
-                                    label = { Text("${sec}秒", fontSize = 12.sp) }
-                                )
-                            }
-                        }
-                    }
-
-                    // Center tap pause mode
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("中間區域暫停 / 播放", fontSize = 13.sp, color = ToolTextPrimary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !gestureConfig.pauseOnDoubleTap,
-                                onClick = { updateGesture(gestureConfig.copy(pauseOnDoubleTap = false)) },
-                                label = { Text("單擊暫停", fontSize = 12.sp) }
-                            )
-                            FilterChip(
-                                selected = gestureConfig.pauseOnDoubleTap,
-                                onClick = { updateGesture(gestureConfig.copy(pauseOnDoubleTap = true)) },
-                                label = { Text("雙擊暫停", fontSize = 12.sp) }
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = null,
+                                tint = ToolBlue,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
-                            text = "本地與在線全屏播放器均會即時生效",
-                            fontSize = 11.sp,
-                            color = ToolTextSecondary
+                            text = "設置",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = ToolTextPrimary
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "關閉",
+                            tint = ToolTextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+                // Section 1: Player Gesture Settings Card
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "播放器手勢設置",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ToolTextSecondary,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = ToolSurface,
+                        border = BorderStroke(0.5.dp, ToolBorder)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                            // Row 1: Rewind seconds
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("雙擊左側後退", fontSize = 13.sp, color = ToolTextPrimary)
+                                CompactSecondsInput(
+                                    value = rewindText,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(3)
+                                        rewindText = digits
+                                        val sec = digits.toIntOrNull()?.coerceIn(1, 300)
+                                        if (sec != null) {
+                                            updateGesture(gestureConfig.copy(rewindSeconds = sec))
+                                        }
+                                    }
+                                )
+                            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("在線庫同步與備份", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onSyncOnline(statsUrl) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White)
-                        ) { Text("同步在線庫") }
-                        OutlinedButton(onClick = onImportJson) { Text("匯入") }
-                        OutlinedButton(onClick = onExportJson) { Text("匯出") }
+                            HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+
+                            // Row 2: Forward seconds
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("雙擊右側前進", fontSize = 13.sp, color = ToolTextPrimary)
+                                CompactSecondsInput(
+                                    value = forwardText,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(3)
+                                        forwardText = digits
+                                        val sec = digits.toIntOrNull()?.coerceIn(1, 300)
+                                        if (sec != null) {
+                                            updateGesture(gestureConfig.copy(forwardSeconds = sec))
+                                        }
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+
+                            // Row 3: Center tap pause mode (compact segmented toggle)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("中間區域暫停", fontSize = 13.sp, color = ToolTextPrimary)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ToolBg)
+                                        .border(0.5.dp, ToolBorder, RoundedCornerShape(8.dp))
+                                        .padding(2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    listOf(false to "單擊", true to "雙擊").forEach { (isDouble, label) ->
+                                        val selected = gestureConfig.pauseOnDoubleTap == isDouble
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (selected) ToolBlue else Color.Transparent)
+                                                .clickable {
+                                                    updateGesture(gestureConfig.copy(pauseOnDoubleTap = isDouble))
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) Color.White else ToolTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    if (lastSyncedAt.isNotBlank()) {
-                        Text("上次同步：$lastSyncedAt", fontSize = 12.sp, color = ToolTextSecondary)
-                    }
-                    if (statusMessage.isNotBlank()) {
-                        Text(statusMessage, fontSize = 12.sp, color = ToolBlue)
+                    Text(
+                        text = "本地與在線全屏播放器即時生效",
+                        fontSize = 11.sp,
+                        color = ToolTextSecondary,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                // Section 2: Sync & Backup Card
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "在線庫同步與備份",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ToolTextSecondary,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = ToolSurface,
+                        border = BorderStroke(0.5.dp, ToolBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1.4f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(ToolBlue)
+                                        .clickable { onSyncOnline(statsUrl) }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "同步在線庫",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(ToolBg)
+                                        .border(0.5.dp, ToolBorder, RoundedCornerShape(9.dp))
+                                        .clickable(onClick = onImportJson)
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("匯入", color = ToolTextPrimary, fontSize = 13.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(ToolBg)
+                                        .border(0.5.dp, ToolBorder, RoundedCornerShape(9.dp))
+                                        .clickable(onClick = onExportJson)
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("匯出", color = ToolTextPrimary, fontSize = 13.sp)
+                                }
+                            }
+                            if (lastSyncedAt.isNotBlank()) {
+                                Text("上次同步：$lastSyncedAt", fontSize = 11.sp, color = ToolTextSecondary)
+                            }
+                            if (statusMessage.isNotBlank()) {
+                                Text(statusMessage, fontSize = 11.sp, color = ToolBlue)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactSecondsInput(
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(54.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(ToolBg)
+                .border(0.8.dp, ToolBorder, RoundedCornerShape(7.dp))
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(ToolBlue),
+                textStyle = TextStyle(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ToolTextPrimary,
+                    textAlign = TextAlign.Center
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Text("秒", fontSize = 13.sp, color = ToolTextSecondary)
     }
 }
 
