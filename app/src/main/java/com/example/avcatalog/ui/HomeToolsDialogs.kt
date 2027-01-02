@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -2189,7 +2190,7 @@ fun DirectoryExplorerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val tabs = listOf("系列", "片商", "導演")
+    val tabs = listOf("系列", "片商")
     var selectedTab by remember(initialTab) { mutableStateOf(if (initialTab in tabs) initialTab else "片商") }
     var filterText by remember { mutableStateOf("") }
     var activeEntry by remember { mutableStateOf<DirectoryEntry?>(null) }
@@ -2199,12 +2200,10 @@ fun DirectoryExplorerDialog(
 
     val mergedStudios = remember(studios) { FeatureToolsFetcher.mergeDirectories(studios, FeatureToolsFetcher.CURATED_STUDIOS) }
     val mergedSeries = remember(series) { FeatureToolsFetcher.mergeDirectories(series, FeatureToolsFetcher.CURATED_SERIES) }
-    val mergedDirectors = remember(directors) { FeatureToolsFetcher.mergeDirectories(directors, FeatureToolsFetcher.CURATED_DIRECTORS) }
 
-    val currentList = remember(selectedTab, filterText, mergedStudios, mergedSeries, mergedDirectors) {
+    val currentList = remember(selectedTab, filterText, mergedStudios, mergedSeries) {
         val base = when (selectedTab) {
             "系列" -> mergedSeries
-            "導演" -> mergedDirectors
             else -> mergedStudios
         }
         val q = filterText.trim()
@@ -2252,7 +2251,7 @@ fun DirectoryExplorerDialog(
                             Text("${selected.type} · ${selected.name}", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
                         } else {
                             Icon(Icons.Default.CollectionsBookmark, contentDescription = null, tint = ToolBlue, modifier = Modifier.size(20.dp))
-                            Text("原站專區（系列 / 片商 / 導演）", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("原站專區（系列 / 片商）", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         }
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
@@ -2418,6 +2417,11 @@ fun SettingsDialog(
     onSyncOnline: (String) -> Unit,
     onImportJson: () -> Unit,
     onExportJson: () -> Unit,
+    onOpenNews: () -> Unit = {},
+    onOpenImageRecognition: () -> Unit = {},
+    onOpenMagnet: () -> Unit = {},
+    onOpenSeries: () -> Unit = {},
+    onOpenStudios: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2460,6 +2464,88 @@ fun SettingsDialog(
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "關閉", tint = ToolTextSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = ToolBorder, thickness = 0.5.dp)
+
+                // Quick entries moved from Home top bar
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("功能入口", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ToolTextPrimary)
+                    val entriesRow1 = listOf(
+                        "AV資訊" to onOpenNews,
+                        "識片" to onOpenImageRecognition,
+                        "找磁鏈" to onOpenMagnet
+                    )
+                    val entriesRow2 = listOf(
+                        "系列" to onOpenSeries,
+                        "片商" to onOpenStudios
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        entriesRow1.forEach { (label, action) ->
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        action()
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = ToolSurface,
+                                border = BorderStroke(0.5.dp, ToolBorder)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = ToolTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        entriesRow2.forEach { (label, action) ->
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        action()
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = ToolSurface,
+                                border = BorderStroke(0.5.dp, ToolBorder)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = ToolTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

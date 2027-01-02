@@ -195,6 +195,7 @@ fun CatalogScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showLocalVideoDialog by remember { mutableStateOf(false) }
     var showTelegramScreen by remember { mutableStateOf(false) }
+    var showNewsDialog by remember { mutableStateOf(false) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -345,7 +346,9 @@ fun CatalogScreen(
     Scaffold(
         containerColor = JdbBg,
         topBar = {
-            if (selectedTab != 4) {
+            if (selectedTab == 0) {
+                // Pure full-screen Douyin short video feed
+            } else if (selectedTab != 4) {
                 Column(modifier = Modifier.background(JdbBg)) {
                     TopSearchHeader(
                         query = searchText,
@@ -452,78 +455,7 @@ fun CatalogScreen(
                 .padding(padding)
         ) {
             when (selectedTab) {
-                0 -> HomeTabContent(
-                    codes = filteredCodes,
-                    allCodesCount = codes.size,
-                    searchText = searchText,
-                    homeSection = homeSection,
-                    onHomeSectionChange = { next ->
-                        homeSection = next
-                        if (next == "AV資訊" && newsArticles.isEmpty() && !isLoadingNews) {
-                            onRefreshNews()
-                        }
-                    },
-                    followChip = followChip,
-                    onFollowChipChange = { followChip = it },
-                    sortDesc = sortDesc,
-                    onToggleSort = { sortDesc = !sortDesc },
-                    onQuickOrOpenFetch = {
-                        if (searchText.isNotBlank()) onQuickSearch(searchText) else onOpenFetch()
-                    },
-                    onQuickAction = { label ->
-                        when (label) {
-                            "AV資訊" -> {
-                                homeSection = "AV資訊"
-                                if (newsArticles.isEmpty() && !isLoadingNews) onRefreshNews()
-                            }
-                            "看熱播" -> {
-                                rankDomain = "看熱播"
-                                rankPeriod = "日榜"
-                                searchText = ""
-                                selectedTab = 1
-                            }
-                            "公告" -> showAnnouncementDialog = true
-                            "手氣不錯" -> showLuckyDialog = true
-                            "識片", "識演員", "識影片" -> imageRecognitionMode = label
-                            "找磁鏈" -> {
-                                magnetDialogInitialTab = 0
-                                magnetDialogTarget = searchText.trim() to ""
-                            }
-                            "系列", "片商", "導演" -> directoryExplorerTab = label
-                        }
-                    },
-                    onCardClick = { item ->
-                        watchHistory.remove(item.code)
-                        watchHistory.add(0, item.code)
-                        detailItem = item.toDetailItem()
-                    },
-                    newsArticles = filteredNews,
-                    allNewsTotal = newsArticles.size,
-                    newsCountsByCategory = newsCountsByCategory,
-                    newsCountsBySource = newsCountsBySource,
-                    selectedNewsCategoryId = selectedNewsCategoryId,
-                    selectedNewsSourceId = selectedNewsSourceId,
-                    isLoadingNews = isLoadingNews,
-                    isSearchingNews = isSearchingNews,
-                    newsQuery = newsQuery,
-                    newsUpdatedAt = newsUpdatedAt,
-                    newsStatusNote = newsStatusNote,
-                    onNewsQueryChange = { newsQuery = it },
-                    onSearchNewsOnline = onSearchNewsOnline,
-                    onSelectNewsCategory = { cat ->
-                        selectedNewsCategoryId = cat
-                        selectedNewsSourceId = "all"
-                    },
-                    onSelectNewsSource = { selectedNewsSourceId = it },
-                    onRefreshNews = onRefreshNews,
-                    onNewsArticleClick = { readerArticle = it },
-                    onSearchFromNews = { kw ->
-                        searchText = kw
-                        homeSection = "全部"
-                        selectedTab = 0
-                        onQuickSearch(kw)
-                    }
-                )
+                0 -> ShortVideoFeedScreen()
 
                 1 -> {
                     val boardKey = "$rankDomain|$rankPeriod"
@@ -953,8 +885,87 @@ fun CatalogScreen(
             onSyncOnline = onSyncOnline,
             onImportJson = onImportJson,
             onExportJson = onExportJson,
+            onOpenNews = {
+                showSettingsDialog = false
+                if (newsArticles.isEmpty() && !isLoadingNews) onRefreshNews()
+                showNewsDialog = true
+            },
+            onOpenImageRecognition = {
+                showSettingsDialog = false
+                imageRecognitionMode = "識片"
+            },
+            onOpenMagnet = {
+                showSettingsDialog = false
+                magnetDialogInitialTab = 0
+                magnetDialogTarget = searchText.trim() to ""
+            },
+            onOpenSeries = {
+                showSettingsDialog = false
+                directoryExplorerTab = "系列"
+            },
+            onOpenStudios = {
+                showSettingsDialog = false
+                directoryExplorerTab = "片商"
+            },
             onDismiss = { showSettingsDialog = false }
         )
+    }
+
+    if (showNewsDialog) {
+        Dialog(
+            onDismissRequest = { showNewsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(modifier = Modifier.fillMaxSize(), color = JdbBg) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("AV資訊", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JdbTextPrimary)
+                        IconButton(onClick = { showNewsDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "關閉", tint = JdbTextPrimary)
+                        }
+                    }
+                    HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            newsSectionItems(
+                                articles = filteredNews,
+                                allTotalCount = newsArticles.size,
+                                countsByCategory = newsCountsByCategory,
+                                countsBySource = newsCountsBySource,
+                                selectedCategoryId = selectedNewsCategoryId,
+                                selectedSourceId = selectedNewsSourceId,
+                                isLoading = isLoadingNews,
+                                isSearchingOnline = isSearchingNews,
+                                query = newsQuery,
+                                updatedAt = newsUpdatedAt,
+                                statusNote = newsStatusNote,
+                                onQueryChange = { newsQuery = it },
+                                onSearchOnline = onSearchNewsOnline,
+                                onSelectCategory = { cat ->
+                                    selectedNewsCategoryId = cat
+                                    selectedNewsSourceId = "all"
+                                },
+                                onSelectSource = { selectedNewsSourceId = it },
+                                onRefresh = onRefreshNews,
+                                onArticleClick = { readerArticle = it },
+                                onSearchKeyword = { kw ->
+                                    showNewsDialog = false
+                                    searchText = kw
+                                    selectedTab = 1
+                                    onQuickSearch(kw)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     imageRecognitionMode?.let { recMode ->
