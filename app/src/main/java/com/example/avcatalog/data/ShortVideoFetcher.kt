@@ -508,8 +508,8 @@ object ShortVideoFetcher {
                 val gid = attr(attrs, "data-gif-id")
                 val preview = attr(attrs, "data-preview")
                 val full = attr(attrs, "data-full")
-                val primary = if (preview.startsWith("http")) preview else full
-                val backup = if (preview.startsWith("http") && full.startsWith("http") && full != preview) full else ""
+                val primary = if (full.startsWith("http")) full else preview
+                val backup = if (full.startsWith("http") && preview.startsWith("http") && preview != full) preview else ""
                 if (gid.isBlank() || primary.isBlank()) continue
 
                 val cover = attr(attrs, "data-poster")

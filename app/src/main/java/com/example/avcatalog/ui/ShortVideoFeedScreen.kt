@@ -1,7 +1,11 @@
 package com.example.avcatalog.ui
 
+import android.content.Intent
 import android.net.Uri
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,17 +43,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -86,14 +94,18 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.avcatalog.data.ShortComment
 import com.example.avcatalog.data.ShortFeedSocialStore
+import com.example.avcatalog.data.ShortScaleMode
+import com.example.avcatalog.data.ShortVideoDownloader
 import com.example.avcatalog.data.ShortVideoFetcher
 import com.example.avcatalog.data.ShortVideoItem
+import com.example.avcatalog.data.ShortVideoPrefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -132,7 +144,57 @@ fun ShortVideoFeedScreen() {
     var commentTarget by remember { mutableStateOf<ShortVideoItem?>(null) }
     var commentVersion by remember { mutableIntStateOf(0) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var showSpeedPicker by remember { mutableStateOf(false) }
+    var scaleMode by remember { mutableStateOf(ShortVideoPrefs.loadScaleMode(context)) }
+    var isClearScreen by remember { mutableStateOf(false) }
+    var menuTarget by remember { mutableStateOf<Pair<ShortVideoItem, String>?>(null) }
+
+    var downloadDirLabel by remember { mutableStateOf(ShortVideoPrefs.loadDownloadDirLabel(context)) }
+    var hasCustomDir by remember { mutableStateOf(ShortVideoPrefs.loadDownloadTreeUri(context) != null) }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var downloadBannerText by remember { mutableStateOf("") }
+
+    val dirPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            ShortVideoPrefs.saveDownloadTreeUri(context, treeUri)
+            downloadDirLabel = ShortVideoPrefs.loadDownloadDirLabel(context)
+            hasCustomDir = true
+            downloadBannerText = "下載目錄已設為：$downloadDirLabel"
+        }
+    }
+
+    LaunchedEffect(downloadBannerText, isDownloading) {
+        if (!isDownloading && downloadBannerText.isNotBlank()) {
+            delay(3200L)
+            downloadBannerText = ""
+        }
+    }
+
+    val startDownload: (ShortVideoItem, String) -> Unit = { video, url ->
+        if (!isDownloading) {
+            scope.launch {
+                isDownloading = true
+                downloadProgress = 0
+                downloadBannerText = "正在下載視頻..."
+                val result = ShortVideoDownloader.downloadVideo(
+                    context = context,
+                    item = video,
+                    streamUrl = url,
+                    onProgress = { pct -> downloadProgress = pct }
+                )
+                isDownloading = false
+                downloadBannerText = result.message
+            }
+        }
+    }
 
     val refreshFeed: () -> Unit = {
         scope.launch {
@@ -253,7 +315,10 @@ fun ShortVideoFeedScreen() {
                         isFav = isFav,
                         localCommentCount = localCommentCount,
                         playbackSpeed = playbackSpeed,
-                        onOpenSpeedPicker = { showSpeedPicker = true },
+                        scaleMode = scaleMode,
+                        isClearScreen = isClearScreen,
+                        onSetClearScreen = { isClearScreen = it },
+                        onOpenMenu = { activeUrl -> menuTarget = item to activeUrl },
                         onToggleLike = {
                             ShortFeedSocialStore.toggleLike(context, item.id)
                             likedIds = ShortFeedSocialStore.getLikes(context)
@@ -274,15 +339,80 @@ fun ShortVideoFeedScreen() {
             }
         }
 
-        // Long-press playback speed picker overlay (0.75x / 1x / 1.5x / 2x / 3x)
-        if (showSpeedPicker) {
-            ShortSpeedPickerOverlay(
+        // Non-blocking floating download progress / status banner
+        AnimatedVisibility(
+            visible = isDownloading || downloadBannerText.isNotBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 18.dp, end = 18.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xDD1A1B1E))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (isDownloading) "下載中 ${downloadProgress}%..." else downloadBannerText,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                        color = Color(0xFF2F7CF6),
+                        trackColor = Color(0x33FFFFFF),
+                        modifier = Modifier
+                            .fillMaxWidth(0.7f)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+        }
+
+        // Long-press action menu (Speed / Adaptive Scale / Clear Screen / Download + Folder Picker)
+        menuTarget?.let { (video, streamUrl) ->
+            ShortActionMenuOverlay(
                 currentSpeed = playbackSpeed,
+                currentScaleMode = scaleMode,
+                isClearScreen = isClearScreen,
+                downloadDirLabel = downloadDirLabel,
+                hasCustomDir = hasCustomDir,
+                isDownloading = isDownloading,
                 onSelectSpeed = { speed ->
                     playbackSpeed = speed
-                    showSpeedPicker = false
+                    menuTarget = null
                 },
-                onDismiss = { showSpeedPicker = false }
+                onSelectScaleMode = { mode ->
+                    scaleMode = mode
+                    ShortVideoPrefs.saveScaleMode(context, mode)
+                    menuTarget = null
+                },
+                onToggleClearScreen = {
+                    isClearScreen = !isClearScreen
+                    menuTarget = null
+                },
+                onDownloadVideo = {
+                    menuTarget = null
+                    startDownload(video, streamUrl)
+                },
+                onPickDownloadDir = {
+                    dirPickerLauncher.launch(null)
+                },
+                onResetDownloadDir = {
+                    ShortVideoPrefs.saveDownloadTreeUri(context, null)
+                    downloadDirLabel = ShortVideoPrefs.loadDownloadDirLabel(context)
+                    hasCustomDir = false
+                },
+                onDismiss = { menuTarget = null }
             )
         }
 
@@ -298,9 +428,19 @@ fun ShortVideoFeedScreen() {
 }
 
 @Composable
-private fun ShortSpeedPickerOverlay(
+private fun ShortActionMenuOverlay(
     currentSpeed: Float,
+    currentScaleMode: ShortScaleMode,
+    isClearScreen: Boolean,
+    downloadDirLabel: String,
+    hasCustomDir: Boolean,
+    isDownloading: Boolean,
     onSelectSpeed: (Float) -> Unit,
+    onSelectScaleMode: (ShortScaleMode) -> Unit,
+    onToggleClearScreen: () -> Unit,
+    onDownloadVideo: () -> Unit,
+    onPickDownloadDir: () -> Unit,
+    onResetDownloadDir: () -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
@@ -317,13 +457,13 @@ private fun ShortSpeedPickerOverlay(
                 .fillMaxWidth()
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-            color = Color(0xF21A1B1E)
+            color = Color(0xF51A1B1E)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -331,7 +471,7 @@ private fun ShortSpeedPickerOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "倍速播放",
+                        text = "播放設置",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -340,31 +480,173 @@ private fun ShortSpeedPickerOverlay(
                         Icon(Icons.Default.Close, contentDescription = "關閉", tint = Color(0xAAFFFFFF))
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SHORT_SPEED_OPTIONS.forEach { spd ->
-                        val selected = spd == currentSpeed
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) Color(0xFF2F7CF6) else Color(0xFF2C2E33))
-                                .clickable { onSelectSpeed(spd) }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = formatShortSpeed(spd),
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
+
+                // Speed row
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("倍速播放", color = Color(0xAAFFFFFF), fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SHORT_SPEED_OPTIONS.forEach { spd ->
+                            val selected = spd == currentSpeed
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) Color(0xFF2F7CF6) else Color(0xFF2C2E33))
+                                    .clickable { onSelectSpeed(spd) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatShortSpeed(spd),
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+
+                // Adaptive scale / stretch row
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("畫面拉伸", color = Color(0xAAFFFFFF), fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ShortScaleMode.entries.forEach { mode ->
+                            val selected = mode == currentScaleMode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) Color(0xFF2F7CF6) else Color(0xFF2C2E33))
+                                    .clickable { onSelectScaleMode(mode) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick actions: Clear Screen + Download Video
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isClearScreen) Color(0xFF2F7CF6) else Color(0xFF2C2E33))
+                            .clickable { onToggleClearScreen() }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isClearScreen) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            contentDescription = "清屏模式",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isClearScreen) "退出清屏" else "清屏模式",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isDownloading) Color(0xFF3A3D45) else Color(0xFF1F9D55))
+                            .clickable(enabled = !isDownloading) { onDownloadVideo() }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = "下載視頻",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isDownloading) "下載中..." else "下載視頻",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Custom download directory row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF25272C))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = Color(0xFFFFD54F),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("保存目錄", color = Color(0x99FFFFFF), fontSize = 10.sp)
+                        Text(
+                            text = downloadDirLabel,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hasCustomDir) {
+                        Text(
+                            text = "默認",
+                            color = Color(0xAAFFFFFF),
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF3A3D45))
+                                .clickable { onResetDownloadDir() }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    Text(
+                        text = "選擇目錄",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF2F7CF6))
+                            .clickable { onPickDownloadDir() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
             }
         }
     }
@@ -379,7 +661,10 @@ private fun ShortVideoPage(
     isFav: Boolean,
     localCommentCount: Int,
     playbackSpeed: Float,
-    onOpenSpeedPicker: () -> Unit,
+    scaleMode: ShortScaleMode,
+    isClearScreen: Boolean,
+    onSetClearScreen: (Boolean) -> Unit,
+    onOpenMenu: (String) -> Unit,
     onToggleLike: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -392,6 +677,8 @@ private fun ShortVideoPage(
 
     var isPausedByUser by remember(item.id) { mutableStateOf(false) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
+    var videoWidth by remember(item.id) { mutableIntStateOf(0) }
+    var videoHeight by remember(item.id) { mutableIntStateOf(0) }
     var progress by remember(item.id) { mutableFloatStateOf(0f) }
     var durationMs by remember(item.id) { mutableLongStateOf(0L) }
     var currentPosMs by remember(item.id) { mutableLongStateOf(0L) }
@@ -401,6 +688,19 @@ private fun ShortVideoPage(
     var heartBurstTick by remember { mutableIntStateOf(0) }
     var showHeartBurst by remember { mutableStateOf(false) }
     var playError by remember(item.id) { mutableStateOf(false) }
+
+    val resolvedResizeMode = when (scaleMode) {
+        ShortScaleMode.ADAPTIVE -> {
+            if (videoWidth > 0 && videoHeight > 0 && videoWidth > videoHeight * 1.15f) {
+                AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
+            } else {
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+        }
+        ShortScaleMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        ShortScaleMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        ShortScaleMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
 
     val player = remember(activeUrl) {
         ExoPlayer.Builder(context).build().apply {
@@ -417,6 +717,13 @@ private fun ShortVideoPage(
                 if (state == Player.STATE_READY) {
                     playError = false
                     if (player.duration > 0L) durationMs = player.duration
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoWidth = videoSize.width
+                    videoHeight = videoSize.height
                 }
             }
 
@@ -489,29 +796,50 @@ private fun ShortVideoPage(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    resizeMode = resolvedResizeMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     this.player = player
                 }
             },
             update = { pv ->
                 if (pv.player !== player) pv.player = player
+                if (pv.resizeMode != resolvedResizeMode) pv.resizeMode = resolvedResizeMode
             }
         )
 
-        // Tap pause / Double-tap Like / Long-press Speed Picker gesture layer
+        // Tap pause / Double-tap Like / Long-press Menu / Swipe-left Clear Screen gesture layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(item.id) {
+                .pointerInput(item.id, activeUrl) {
                     detectTapGestures(
                         onTap = { isPausedByUser = !isPausedByUser },
                         onDoubleTap = {
                             onDoubleTapLike()
                             heartBurstTick++
                         },
-                        onLongPress = { onOpenSpeedPicker() }
+                        onLongPress = { onOpenMenu(activeUrl) }
+                    )
+                }
+                .pointerInput(item.id) {
+                    var dragX = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragX = 0f },
+                        onHorizontalDrag = { _, dragAmount ->
+                            dragX += dragAmount
+                        },
+                        onDragEnd = {
+                            if (dragX < -70f) {
+                                onSetClearScreen(true)
+                            } else if (dragX > 70f) {
+                                onSetClearScreen(false)
+                            }
+                        }
                     )
                 }
         )
@@ -567,18 +895,24 @@ private fun ShortVideoPage(
             )
         }
 
-        // Bottom gradient scrim for readability
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(225.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color(0xCC000000))
+        // Bottom gradient scrim for readability (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(225.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xCC000000))
+                        )
                     )
-                )
-        )
+            )
+        }
 
         // Floating scrub time preview while dragging progress bar
         AnimatedVisibility(
@@ -604,150 +938,180 @@ private fun ShortVideoPage(
             }
         }
 
-        // Right-side Douyin action rail (Like / Comment / Favorite / Switch Line)
-        Column(
+        // Right-side Douyin action rail (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 52.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(end = 12.dp, bottom = 52.dp)
         ) {
-            // Like
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onToggleLike() }
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "點贊",
-                    tint = if (isLiked) Color(0xFFFF3B5C) else Color.White,
-                    modifier = Modifier.size(34.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (isLiked) "已讚" else item.likeText,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            // Comment
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onOpenComments() }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ChatBubble,
-                    contentDescription = "評論",
-                    tint = Color.White,
-                    modifier = Modifier.size(31.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                val cmtLabel = if (localCommentCount > 0) "$localCommentCount" else item.commentText
-                Text(text = cmtLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            }
-
-            // Favorite
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onToggleFavorite() }
-            ) {
-                Icon(
-                    imageVector = if (isFav) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                    contentDescription = "收藏",
-                    tint = if (isFav) Color(0xFFFFC107) else Color.White,
-                    modifier = Modifier.size(33.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (isFav) "已收藏" else item.favoriteText,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            // Optional line switch
-            if (item.backupStreamUrl.isNotBlank()) {
+                // Like
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { useBackupLine = !useBackupLine }
+                    modifier = Modifier.clickable { onToggleLike() }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.SwapHoriz,
-                        contentDescription = "線路",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
+                        imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "點贊",
+                        tint = if (isLiked) Color(0xFFFF3B5C) else Color.White,
+                        modifier = Modifier.size(34.dp)
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (useBackupLine) "線路2" else "線路1",
+                        text = if (isLiked) "已讚" else item.likeText,
                         color = Color.White,
-                        fontSize = 10.sp
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                // Comment
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onOpenComments() }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChatBubble,
+                        contentDescription = "評論",
+                        tint = Color.White,
+                        modifier = Modifier.size(31.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val cmtLabel = if (localCommentCount > 0) "$localCommentCount" else item.commentText
+                    Text(text = cmtLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+
+                // Favorite
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { onToggleFavorite() }
+                ) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = "收藏",
+                        tint = if (isFav) Color(0xFFFFC107) else Color.White,
+                        modifier = Modifier.size(33.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isFav) "已收藏" else item.favoriteText,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                // Optional line switch
+                if (item.backupStreamUrl.isNotBlank()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { useBackupLine = !useBackupLine }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "線路",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = if (useBackupLine) "線路2" else "線路1",
+                            color = Color.White,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom-left caption & tags (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.78f)
+                .padding(start = 14.dp, bottom = 42.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF2F7CF6))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(item.category, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (playbackSpeed != 1.0f) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xAA000000))
+                                .clickable { onOpenMenu(activeUrl) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = formatShortSpeed(playbackSpeed),
+                                color = Color(0xFFFFD54F),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (item.durationText.isNotBlank()) {
+                        Text(item.durationText, color = Color(0xDDFFFFFF), fontSize = 11.sp)
+                    }
+                }
+
+                Text(
+                    text = item.title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 20.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (item.tags.isNotEmpty()) {
+                    Text(
+                        text = item.tags.joinToString("  ") { "#$it" },
+                        color = Color(0xCCFFFFFF),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        // Bottom-left caption & tags (raised above fixed progress bar)
-        Column(
+        // Subtle floating exit chip in Clear Screen mode (also exits via swipe right or long-press menu)
+        AnimatedVisibility(
+            visible = isClearScreen,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.78f)
-                .padding(start = 14.dp, bottom = 42.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 42.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x66000000))
+                    .clickable { onSetClearScreen(false) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF2F7CF6))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(item.category, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-                if (playbackSpeed != 1.0f) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xAA000000))
-                            .clickable { onOpenSpeedPicker() }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = formatShortSpeed(playbackSpeed),
-                            color = Color(0xFFFFD54F),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                if (item.durationText.isNotBlank()) {
-                    Text(item.durationText, color = Color(0xDDFFFFFF), fontSize = 11.sp)
-                }
-            }
-
-            Text(
-                text = item.title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 20.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (item.tags.isNotEmpty()) {
-                Text(
-                    text = item.tags.joinToString("  ") { "#$it" },
-                    color = Color(0xCCFFFFFF),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text("退出清屏", color = Color(0xDDFFFFFF), fontSize = 11.sp)
             }
         }
 
