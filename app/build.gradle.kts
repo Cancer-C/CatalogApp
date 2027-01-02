@@ -15,6 +15,15 @@ android {
         targetSdk = 35
         versionCode = project.findProperty("VERSION_CODE")?.toString()?.toIntOrNull() ?: 1
         versionName = project.findProperty("VERSION_NAME")?.toString() ?: "1.0.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildFeatures {
