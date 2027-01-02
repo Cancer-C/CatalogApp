@@ -1,6 +1,7 @@
 package com.example.avcatalog.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -97,8 +98,10 @@ fun ShortVideoFeedScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var allVideos by remember { mutableStateOf(ShortVideoFetcher.loadCached(context)) }
-    var nextPage by remember { mutableIntStateOf(4) }
+    var allVideos by remember {
+        mutableStateOf(ShortVideoFetcher.orderUnseenFirst(context, ShortVideoFetcher.loadCached(context)))
+    }
+    var nextPage by remember { mutableIntStateOf((2..9).random()) }
     var isLoading by remember { mutableStateOf(allVideos.isEmpty()) }
     var isLoadingMore by remember { mutableStateOf(false) }
 
@@ -110,10 +113,10 @@ fun ShortVideoFeedScreen() {
     val refreshFeed: () -> Unit = {
         scope.launch {
             isLoading = true
-            val fetched = ShortVideoFetcher.fetchInitialBatch(context, pages = 3)
+            val fetched = ShortVideoFetcher.fetchInitialBatch(context, pages = 2)
             if (fetched.isNotEmpty()) {
                 allVideos = fetched
-                nextPage = 4
+                nextPage = (2..10).random()
             }
             isLoading = false
         }
@@ -124,7 +127,7 @@ fun ShortVideoFeedScreen() {
             scope.launch {
                 isLoadingMore = true
                 val more = ShortVideoFetcher.fetchPage(context, nextPage)
-                nextPage++
+                nextPage = if (nextPage >= 12) 1 else nextPage + 1
                 if (more.isNotEmpty()) {
                     val existingIds = allVideos.map { it.id }.toSet()
                     val fresh = more.filterNot { it.id in existingIds }
@@ -137,10 +140,20 @@ fun ShortVideoFeedScreen() {
         }
     }
 
+    // Always pull a fresh rotating-page batch on every launch so the feed never feels stuck
     LaunchedEffect(Unit) {
-        val hasMultiSource = allVideos.any { it.sourceName != "douyin18" }
-        if (allVideos.size < 16 || !hasMultiSource) {
+        if (allVideos.isEmpty()) {
             refreshFeed()
+        } else {
+            val fetched = ShortVideoFetcher.fetchInitialBatch(context, pages = 2)
+            if (fetched.isNotEmpty()) {
+                val existingIds = allVideos.map { it.id }.toSet()
+                val brandNew = fetched.filterNot { it.id in existingIds }
+                if (brandNew.isNotEmpty()) {
+                    // Keep currently visible item undisturbed; append fresh unseen videos right behind it
+                    allVideos = listOf(allVideos.first()) + brandNew + allVideos.drop(1)
+                }
+            }
         }
     }
 
@@ -186,8 +199,11 @@ fun ShortVideoFeedScreen() {
             else -> {
                 val pagerState = rememberPagerState(pageCount = { displayVideos.size })
 
-                // Auto-load more videos when near the end
+                // Mark swiped videos as seen & auto-load more when near the end
                 LaunchedEffect(pagerState.currentPage, displayVideos.size) {
+                    displayVideos.getOrNull(pagerState.currentPage)?.let { current ->
+                        ShortVideoFetcher.markSeen(context, current.id)
+                    }
                     if (displayVideos.isNotEmpty() && pagerState.currentPage >= displayVideos.size - 3) {
                         loadMore()
                     }
@@ -199,7 +215,7 @@ fun ShortVideoFeedScreen() {
                     beyondViewportPageCount = 1
                 ) { page ->
                     val item = displayVideos[page]
-                    val isActive = pagerState.currentPage == page
+                    val isActive = pagerState.currentPage == page && commentTarget == null
                     val isLiked = item.id in likedIds
                     val isFav = item.id in favoredIds
                     val localCommentCount = remember(item.id, commentVersion) {
@@ -232,49 +248,14 @@ fun ShortVideoFeedScreen() {
             }
         }
 
-        // Minimal translucent top bar (clean pure feed + refresh button)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0x99000000), Color.Transparent)
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Spacer(modifier = Modifier.width(34.dp))
-            Text(
-                text = "首頁",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
+        // In-window local comments sheet (never clips input behind system nav bar or Dialog window!)
+        commentTarget?.let { target ->
+            ShortCommentsDialog(
+                video = target,
+                onCommentAdded = { commentVersion++ },
+                onDismiss = { commentTarget = null }
             )
-            IconButton(
-                onClick = refreshFeed,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = "刷新",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
         }
-    }
-
-    // Local comments bottom sheet dialog
-    commentTarget?.let { target ->
-        ShortCommentsDialog(
-            video = target,
-            onCommentAdded = { commentVersion++ },
-            onDismiss = { commentTarget = null }
-        )
     }
 }
 
@@ -642,125 +623,118 @@ private fun ShortCommentsDialog(
     var comments by remember(video.id) { mutableStateOf(ShortFeedSocialStore.getComments(context, video.id)) }
     var draft by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x66000000))
+            .clickable(onClick = onDismiss)
+            .imePadding(),
+        contentAlignment = Alignment.BottomCenter
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0x55000000))
-                .clickable(onClick = onDismiss)
-                .imePadding()
-                .navigationBarsPadding(),
-            contentAlignment = Alignment.BottomCenter
+                .fillMaxWidth()
+                .fillMaxHeight(0.60f)
+                .clickable(enabled = false) {},
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            color = Color(0xFFFFFFFF)
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.62f)
-                    .clickable(enabled = false) {},
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                color = Color(0xFFFFFFFF)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "評論 (${comments.size})",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF222222)
-                        )
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "關閉", tint = Color(0xFF6B7280))
-                        }
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "評論 (${comments.size})",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF222222)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = Color(0xFF6B7280))
                     }
-                    HorizontalDivider(color = Color(0xFFEAECEF), thickness = 0.5.dp)
+                }
+                HorizontalDivider(color = Color(0xFFEAECEF), thickness = 0.5.dp)
 
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (comments.isEmpty()) {
-                            item {
-                                Text(
-                                    text = "暫無本地評論，來搶沙發吧～",
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF8C939D)
-                                )
-                            }
-                        } else {
-                            items(comments, key = { it.id }) { cmt: ShortComment ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFFF5F6F8))
-                                        .padding(10.dp)
-                                ) {
-                                    Text(cmt.text, fontSize = 13.sp, color = Color(0xFF222222))
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(cmt.createdAt, fontSize = 10.sp, color = Color(0xFF8C939D))
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = Color(0xFFEAECEF), thickness = 0.5.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color.White)
-                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            placeholder = { Text("寫下評論...", fontSize = 13.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(22.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF2F7CF6),
-                                unfocusedBorderColor = Color(0xFFD5D9E0),
-                                focusedContainerColor = Color(0xFFF7F8FA),
-                                unfocusedContainerColor = Color(0xFFF7F8FA)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                        )
-                        IconButton(
-                            onClick = {
-                                if (draft.isNotBlank()) {
-                                    comments = ShortFeedSocialStore.addComment(context, video.id, draft)
-                                    draft = ""
-                                    onCommentAdded()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (draft.isNotBlank()) Color(0xFF2F7CF6) else Color(0xFFD5D9E0))
-                        ) {
-                            Icon(
-                                Icons.Default.Send,
-                                contentDescription = "發送",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (comments.isEmpty()) {
+                        item {
+                            Text(
+                                text = "暫無本地評論，來搶沙發吧～",
+                                fontSize = 13.sp,
+                                color = Color(0xFF8C939D)
                             )
                         }
+                    } else {
+                        items(comments, key = { it.id }) { cmt: ShortComment ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFF5F6F8))
+                                    .padding(10.dp)
+                            ) {
+                                Text(cmt.text, fontSize = 13.sp, color = Color(0xFF222222))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(cmt.createdAt, fontSize = 10.sp, color = Color(0xFF8C939D))
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFFEAECEF), thickness = 0.5.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text("寫下評論...", fontSize = 13.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF2F7CF6),
+                            unfocusedBorderColor = Color(0xFFD5D9E0),
+                            focusedContainerColor = Color(0xFFF7F8FA),
+                            unfocusedContainerColor = Color(0xFFF7F8FA)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    )
+                    IconButton(
+                        onClick = {
+                            if (draft.isNotBlank()) {
+                                comments = ShortFeedSocialStore.addComment(context, video.id, draft)
+                                draft = ""
+                                onCommentAdded()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (draft.isNotBlank()) Color(0xFF2F7CF6) else Color(0xFFD5D9E0))
+                    ) {
+                        Icon(
+                            Icons.Default.Send,
+                            contentDescription = "發送",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

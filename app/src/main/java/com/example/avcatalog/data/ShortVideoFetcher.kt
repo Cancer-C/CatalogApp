@@ -217,7 +217,7 @@ object ShortVideoFetcher {
 
     private fun saveCached(context: Context, items: List<ShortVideoItem>) {
         val arr = JSONArray()
-        items.take(200).forEach { v ->
+        items.take(240).forEach { v ->
             val tagsArr = JSONArray()
             v.tags.forEach { tagsArr.put(it) }
             arr.put(
@@ -242,28 +242,91 @@ object ShortVideoFetcher {
             .apply()
     }
 
-    suspend fun fetchPage(context: Context, page: Int): List<ShortVideoItem> = withContext(Dispatchers.IO) {
-        val result = fetchMultiSourcePage(page)
-        if (page == 1 && result.isNotEmpty()) {
-            saveCached(context, result)
-        }
-        result
+    private const val HISTORY_PREFS = "short_feed_history"
+    private const val KEY_SEEN = "seen_ids_json"
+    private const val KEY_CURSOR = "next_start_page"
+
+    fun getSeenIds(context: Context): Set<String> {
+        val raw = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SEEN, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i)
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 
-    suspend fun fetchInitialBatch(context: Context, pages: Int = 3): List<ShortVideoItem> =
+    fun markSeen(context: Context, videoId: String) {
+        if (videoId.isBlank()) return
+        val prefs = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SEEN, null)
+        val list = runCatching {
+            val arr = if (raw != null) JSONArray(raw) else JSONArray()
+            ArrayList<String>(arr.length() + 1).apply {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i)
+                    if (id.isNotBlank() && id != videoId) add(id)
+                }
+            }
+        }.getOrDefault(ArrayList())
+        list.add(videoId)
+        val trimmed = if (list.size > 600) list.takeLast(600) else list
+        val out = JSONArray()
+        trimmed.forEach { out.put(it) }
+        prefs.edit().putString(KEY_SEEN, out.toString()).apply()
+    }
+
+    fun nextStartPage(context: Context): Int {
+        val prefs = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+        val current = prefs.getInt(KEY_CURSOR, 1).coerceIn(1, 12)
+        val next = if (current >= 10) 1 else current + 2
+        prefs.edit().putInt(KEY_CURSOR, next).apply()
+        return current
+    }
+
+    fun orderUnseenFirst(context: Context, items: List<ShortVideoItem>): List<ShortVideoItem> {
+        if (items.isEmpty()) return emptyList()
+        val seen = getSeenIds(context)
+        val unseen = items.filterNot { it.id in seen }.shuffled()
+        val watched = items.filter { it.id in seen }.shuffled()
+        return if (unseen.isNotEmpty()) unseen + watched else watched
+    }
+
+    suspend fun fetchPage(context: Context, page: Int): List<ShortVideoItem> = withContext(Dispatchers.IO) {
+        val result = fetchMultiSourcePage(page)
+        if (result.isNotEmpty()) {
+            orderUnseenFirst(context, result)
+        } else {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchInitialBatch(context: Context, pages: Int = 2): List<ShortVideoItem> =
         withContext(Dispatchers.IO) {
             val safePages = pages.coerceIn(1, 3)
+            val startPage = nextStartPage(context)
             val merged = linkedMapOf<String, ShortVideoItem>()
-            for (p in 1..safePages) {
+            for (offset in 0 until safePages) {
+                val p = startPage + offset
                 fetchMultiSourcePage(p).forEach { item ->
                     merged.putIfAbsent(item.id, item)
                 }
             }
-            val result = merged.values.toList()
-            if (result.isNotEmpty()) {
-                saveCached(context, result)
+            // Fallback to page 1 if high page returned empty
+            if (merged.isEmpty() && startPage != 1) {
+                fetchMultiSourcePage(1).forEach { item ->
+                    merged.putIfAbsent(item.id, item)
+                }
             }
-            result
+            val ordered = orderUnseenFirst(context, merged.values.toList())
+            if (ordered.isNotEmpty()) {
+                saveCached(context, ordered)
+            }
+            ordered
         }
 
     private suspend fun fetchMultiSourcePage(page: Int): List<ShortVideoItem> = coroutineScope {
