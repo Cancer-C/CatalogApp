@@ -2,6 +2,9 @@ package com.example.avcatalog.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -117,8 +120,22 @@ object ShortFeedSocialStore {
 
 object ShortVideoFetcher {
     private const val ORIGIN = "https://douyin18.tw"
+    private val DOUYIN_MIRRORS = listOf(
+        "https://douyin18.tw",
+        "https://douyin18.app",
+        "https://douyin18.vip"
+    )
+    private const val REDGIFS_API = "https://api.redgifs.com"
+    private const val XGROOVY_ORIGIN = "https://xgroovy.com"
+
     private const val CACHE_PREFS = "short_feed_cache"
     private const val KEY_ITEMS = "cached_items_json"
+
+    @Volatile
+    private var cachedRedGifsToken: String = ""
+
+    @Volatile
+    private var cachedRedGifsTokenAt: Long = 0L
 
     val CATEGORIES = listOf("首頁", "日本", "韓國", "歐美", "國產")
 
@@ -135,15 +152,20 @@ object ShortVideoFetcher {
         // Japanese signals (Kana, explicit keywords, or JAV code)
         if (Regex("[\u3040-\u309F\u30A0-\u30FF]").containsMatchIn(text) ||
             Regex("\\b[a-z]{2,6}-\\d{3,5}\\b").containsMatchIn(text) ||
-            listOf("日本", "日韩", "日韓", "女优", "女優", "日本区", "日本區", "jav", "pmv", "fc2", "av女优").any { it in text }
+            listOf("日本", "日韩", "日韓", "女优", "女優", "日本区", "日本區", "japanese", "jav", "pmv", "fc2", "av女优").any { it in text }
         ) {
             return "日本"
+        }
+
+        // Explicit Chinese signals
+        if (listOf("国产", "國產", "中文", "台湾", "台灣", "香港", "中国", "中國", "chinese", "taiwan", "mandarin").any { it in text }) {
+            return "國產"
         }
 
         // Western signals (explicit keywords or predominantly Latin/English title)
         val latinLetters = title.count { it in 'a'..'z' || it in 'A'..'Z' }
         val cjkChars = title.count { it.code in 0x4E00..0x9FFF }
-        if (listOf("欧美", "歐美", "西方", "金发", "金髮", "白人", "黑人", "洋妞", "foreign", "western", "usa", "europe").any { it in text } ||
+        if (listOf("欧美", "歐美", "西方", "金发", "金髮", "白人", "黑人", "洋妞", "foreign", "western", "usa", "europe", "tiktok", "latina", "ebony").any { it in text } ||
             (latinLetters >= 12 && cjkChars < 4)
         ) {
             return "歐美"
@@ -195,7 +217,7 @@ object ShortVideoFetcher {
 
     private fun saveCached(context: Context, items: List<ShortVideoItem>) {
         val arr = JSONArray()
-        items.take(80).forEach { v ->
+        items.take(200).forEach { v ->
             val tagsArr = JSONArray()
             v.tags.forEach { tagsArr.put(it) }
             arr.put(
@@ -221,24 +243,19 @@ object ShortVideoFetcher {
     }
 
     suspend fun fetchPage(context: Context, page: Int): List<ShortVideoItem> = withContext(Dispatchers.IO) {
-        val url = if (page <= 1) "$ORIGIN/" else "$ORIGIN/?page=$page"
-        val html = httpGet(url).getOrDefault("")
-        if (html.isBlank()) return@withContext emptyList()
-        val parsed = parseNuxtFeed(html)
-        if (page == 1 && parsed.isNotEmpty()) {
-            saveCached(context, parsed)
+        val result = fetchMultiSourcePage(page)
+        if (page == 1 && result.isNotEmpty()) {
+            saveCached(context, result)
         }
-        parsed
+        result
     }
 
     suspend fun fetchInitialBatch(context: Context, pages: Int = 3): List<ShortVideoItem> =
         withContext(Dispatchers.IO) {
+            val safePages = pages.coerceIn(1, 3)
             val merged = linkedMapOf<String, ShortVideoItem>()
-            for (p in 1..pages) {
-                val url = if (p <= 1) "$ORIGIN/" else "$ORIGIN/?page=$p"
-                val html = httpGet(url).getOrDefault("")
-                if (html.isBlank()) continue
-                parseNuxtFeed(html).forEach { item ->
+            for (p in 1..safePages) {
+                fetchMultiSourcePage(p).forEach { item ->
                     merged.putIfAbsent(item.id, item)
                 }
             }
@@ -249,7 +266,212 @@ object ShortVideoFetcher {
             result
         }
 
-    private fun parseNuxtFeed(html: String): List<ShortVideoItem> {
+    private suspend fun fetchMultiSourcePage(page: Int): List<ShortVideoItem> = coroutineScope {
+        val d18HomeJob = async(Dispatchers.IO) { fetchDouyin18Path("/", page) }
+        val d18SelectedJob = async(Dispatchers.IO) { fetchDouyin18Path("/selected/all/", page) }
+        val redgifsJob = async(Dispatchers.IO) { fetchRedGifsPage(page) }
+        val xgroovyJob = async(Dispatchers.IO) { fetchXGroovyPage(page) }
+
+        val batches = listOf(
+            d18SelectedJob.await(),
+            redgifsJob.await(),
+            xgroovyJob.await(),
+            d18HomeJob.await()
+        )
+        interleaveUnique(batches)
+    }
+
+    private fun interleaveUnique(batches: List<List<ShortVideoItem>>): List<ShortVideoItem> {
+        val seen = HashSet<String>()
+        val out = ArrayList<ShortVideoItem>()
+        val maxLen = batches.maxOfOrNull { it.size } ?: 0
+        for (idx in 0 until maxLen) {
+            for (b in batches) {
+                if (idx < b.size) {
+                    val item = b[idx]
+                    if (seen.add(item.id)) {
+                        out.add(item)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun fetchDouyin18Path(path: String, page: Int): List<ShortVideoItem> {
+        val suffix = if (page <= 1) path else "${path}?page=$page"
+        for (origin in DOUYIN_MIRRORS) {
+            val html = httpGet(origin + suffix).getOrDefault("")
+            if (html.isBlank()) continue
+            val parsed = parseNuxtFeed(html, origin)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    private fun getRedGifsToken(forceRefresh: Boolean = false): String {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedRedGifsToken.isNotBlank() && now - cachedRedGifsTokenAt < 30 * 60 * 1000L) {
+            return cachedRedGifsToken
+        }
+        val raw = httpGet("$REDGIFS_API/v2/auth/temporary").getOrDefault("")
+        val token = runCatching { JSONObject(raw).optString("token") }.getOrDefault("")
+        if (token.isNotBlank()) {
+            cachedRedGifsToken = token
+            cachedRedGifsTokenAt = now
+        }
+        return token
+    }
+
+    private fun fetchRedGifsPage(page: Int): List<ShortVideoItem> {
+        var token = getRedGifsToken()
+        if (token.isBlank()) return emptyList()
+
+        // Rotate/fetch across all 4 region tags so every tab is populated
+        val tagSpecs = listOf(
+            "Japanese" to "日本",
+            "Korean" to "韓國",
+            "Chinese" to "國產",
+            "Tiktok" to "歐美"
+        )
+        val out = mutableListOf<ShortVideoItem>()
+        for ((tag, forcedCategory) in tagSpecs) {
+            val url = "$REDGIFS_API/v2/gifs/search?tags=$tag&order=trending&count=12&page=$page"
+            var res = httpGet(url, mapOf("Authorization" to "Bearer $token"))
+            if (res.isFailure) {
+                token = getRedGifsToken(forceRefresh = true)
+                if (token.isBlank()) continue
+                res = httpGet(url, mapOf("Authorization" to "Bearer $token"))
+            }
+            val body = res.getOrDefault("")
+            if (body.isBlank()) continue
+            out.addAll(parseRedGifsJson(body, forcedCategory))
+        }
+        return out
+    }
+
+    private fun parseRedGifsJson(raw: String, fallbackCategory: String): List<ShortVideoItem> {
+        val gifs = runCatching { JSONObject(raw).optJSONArray("gifs") }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until gifs.length()) {
+                val g = gifs.optJSONObject(i) ?: continue
+                val id = g.optString("id").trim()
+                if (id.isBlank()) continue
+                val urls = g.optJSONObject("urls") ?: continue
+                val hd = urls.optString("hd").trim()
+                val sd = urls.optString("sd").trim()
+                val primary = if (hd.startsWith("http")) hd else sd
+                val backup = if (hd.startsWith("http") && sd.startsWith("http") && sd != hd) sd else ""
+                if (primary.isBlank()) continue
+
+                val cover = urls.optString("thumbnail").ifBlank { urls.optString("poster") }
+                val durSec = g.optDouble("duration", 0.0).toInt()
+                val durationText = if (durSec > 0) String.format(Locale.US, "%02d:%02d", durSec / 60, durSec % 60) else ""
+                val likes = g.optInt("likes", 0)
+                val tagsArr = g.optJSONArray("tags")
+                val tags = buildList {
+                    if (tagsArr != null) {
+                        for (j in 0 until tagsArr.length()) {
+                            val t = tagsArr.optString(j).trim()
+                            if (t.isNotBlank() && size < 4) add(t)
+                        }
+                    }
+                }
+                val desc = g.optString("description").replace(Regex("\\s+"), " ").trim()
+                val title = desc.ifBlank {
+                    if (tags.isNotEmpty()) tags.joinToString(" · ") else "Short Clip #$id"
+                }
+
+                add(
+                    ShortVideoItem(
+                        id = "rg_$id",
+                        title = title,
+                        streamUrl = primary,
+                        backupStreamUrl = backup,
+                        coverUrl = cover,
+                        durationText = durationText,
+                        likeText = likes.toString(),
+                        favoriteText = "0",
+                        commentText = "0",
+                        tags = tags,
+                        category = fallbackCategory,
+                        sourceName = "RedGifs"
+                    )
+                )
+            }
+        }
+    }
+
+    private fun fetchXGroovyPage(page: Int): List<ShortVideoItem> {
+        val pageSpecs = listOf(
+            (if (page <= 1) "/gifs/" else "/gifs/$page/") to "歐美",
+            (if (page <= 1) "/gifs/categories/japanese/" else "/gifs/categories/japanese/$page/") to "日本",
+            (if (page <= 1) "/gifs/categories/chinese/" else "/gifs/categories/chinese/$page/") to "國產",
+            (if (page <= 1) "/gifs/categories/asian/" else "/gifs/categories/asian/$page/") to ""
+        )
+        val out = mutableListOf<ShortVideoItem>()
+        for ((path, forcedCategory) in pageSpecs) {
+            val html = httpGet(XGROOVY_ORIGIN + path).getOrDefault("")
+            if (html.isBlank()) continue
+            out.addAll(parseXGroovyHtml(html, forcedCategory))
+        }
+        return out
+    }
+
+    private fun parseXGroovyHtml(html: String, forcedCategory: String): List<ShortVideoItem> {
+        val blockRegex = Regex(
+            """<div\s+class="gif-wrap"([^>]*)>(.*?)</div>\s*</div>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val attr = { src: String, name: String ->
+            Regex("$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(src)?.groupValues?.get(1).orEmpty().trim()
+        }
+        return buildList {
+            for (m in blockRegex.findAll(html)) {
+                val attrs = m.groupValues[1]
+                val inner = m.groupValues[2]
+                val gid = attr(attrs, "data-gif-id")
+                val preview = attr(attrs, "data-preview")
+                val full = attr(attrs, "data-full")
+                val primary = if (preview.startsWith("http")) preview else full
+                val backup = if (preview.startsWith("http") && full.startsWith("http") && full != preview) full else ""
+                if (gid.isBlank() || primary.isBlank()) continue
+
+                val cover = attr(attrs, "data-poster")
+                val likes = attr(attrs, "data-gif-rating-amount").ifBlank { "0" }
+                val comments = attr(attrs, "data-comments-count").ifBlank { "0" }
+                val altTitle = Regex("alt=\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+                    .find(inner)?.groupValues?.get(1)
+                    .orEmpty()
+                    .replace("&amp;", "&")
+                    .replace("&quot;", "\"")
+                    .replace("&#039;", "'")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                val title = altTitle.ifBlank { "Short Clip #$gid" }
+                val category = if (forcedCategory.isNotBlank()) forcedCategory else classifyCategory(title, emptyList())
+
+                add(
+                    ShortVideoItem(
+                        id = "xg_$gid",
+                        title = title,
+                        streamUrl = primary,
+                        backupStreamUrl = backup,
+                        coverUrl = cover,
+                        durationText = "",
+                        likeText = likes,
+                        favoriteText = "0",
+                        commentText = comments,
+                        tags = listOf("vertical", "mp4"),
+                        category = category,
+                        sourceName = "xGroovy"
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseNuxtFeed(html: String, origin: String = ORIGIN): List<ShortVideoItem> {
         val match = Regex(
             """<script[^>]+id="__NUXT_DATA__"[^>]*>(.*?)</script>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
@@ -293,8 +515,8 @@ object ShortVideoFetcher {
                         if (m3u8.isNotBlank()) {
                             val full = when {
                                 m3u8.startsWith("http://") || m3u8.startsWith("https://") -> m3u8
-                                m3u8.startsWith("/") -> "$ORIGIN$m3u8"
-                                else -> "$ORIGIN/$m3u8"
+                                m3u8.startsWith("/") -> "$origin$m3u8"
+                                else -> "$origin/$m3u8"
                             }
                             streamUrls.add(full)
                         }
@@ -342,7 +564,10 @@ object ShortVideoFetcher {
         return out.values.toList()
     }
 
-    private fun httpGet(urlStr: String): Result<String> = runCatching {
+    private fun httpGet(
+        urlStr: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Result<String> = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
@@ -353,6 +578,7 @@ object ShortVideoFetcher {
                 "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
             )
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
         }
         try {
             val code = conn.responseCode
