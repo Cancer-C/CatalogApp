@@ -396,14 +396,14 @@ fun MagnetSearchDialog(
     var statusText by remember { mutableStateOf("") }
     var noticeText by remember { mutableStateOf("") }
 
-    // In-App Online Player state: immediately loads the direct video page inside WebView,
-    // and silently filters out confirmed 404/missing sources in the background using WebView cookies.
+    // In-App Online Player state: dynamically probes all supported sites in parallel,
+    // immediately loads playable original detailUrl if present, and ONLY displays matched sites.
     var watchSourceIndex by remember { mutableIntStateOf(0) }
     var watchLoadingProgress by remember { mutableIntStateOf(0) }
     var watchWebViewRef by remember { mutableStateOf<WebView?>(null) }
     var isProbingSources by remember { mutableStateOf(false) }
-    var probedWatchSources by remember(codeInput) {
-        mutableStateOf(FeatureToolsFetcher.buildOnlineWatchSources(codeInput))
+    var probedWatchSources by remember(initialCode, initialDetailUrl) {
+        mutableStateOf(FeatureToolsFetcher.buildOnlineWatchSources(initialCode, initialDetailUrl))
     }
     var directStreamItem by remember { mutableStateOf<LocalVideoItem?>(null) }
 
@@ -430,27 +430,27 @@ fun MagnetSearchDialog(
     }
 
     val visibleSources = remember(probedWatchSources) {
-        val nonMissing = probedWatchSources.filter { it.status != WatchSourceStatus.NOT_FOUND }
-        val sorted = nonMissing.sortedByDescending { if (it.status == WatchSourceStatus.AVAILABLE) 1 else 0 }
-        sorted.ifEmpty { probedWatchSources.take(1) }
+        probedWatchSources.filter { it.status == WatchSourceStatus.AVAILABLE }
     }
     val currentWatchUrl = visibleSources.getOrNull(watchSourceIndex)?.url
         ?: visibleSources.firstOrNull()?.url
-        ?: "https://jable.tv/"
+        ?: ""
 
-    fun probeSourcesFor(target: String) {
+    fun probeSourcesFor(target: String, detailUrl: String = "") {
         val trimmed = target.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty() && detailUrl.isBlank()) return
         if (isDirectStreamUrl(trimmed)) {
             launchDirectStream(trimmed)
             return
         }
-        val clean = trimmed.uppercase()
-        probedWatchSources = FeatureToolsFetcher.buildOnlineWatchSources(clean)
+        probedWatchSources = FeatureToolsFetcher.buildOnlineWatchSources(trimmed, detailUrl)
         watchSourceIndex = 0
         scope.launch {
             isProbingSources = true
-            val checked = FeatureToolsFetcher.probeOnlineWatchSources(clean) { url ->
+            val checked = FeatureToolsFetcher.probeOnlineWatchSources(
+                rawCode = trimmed,
+                detailUrl = detailUrl
+            ) { url ->
                 runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             }
             probedWatchSources = checked
@@ -482,12 +482,12 @@ fun MagnetSearchDialog(
         }
     }
 
-    LaunchedEffect(initialCode, initialTab) {
-        if (initialCode.isNotBlank()) {
+    LaunchedEffect(initialCode, initialDetailUrl, initialTab) {
+        if (initialCode.isNotBlank() || initialDetailUrl.isNotBlank()) {
             if (initialTab == 0) {
                 triggerSearch(initialCode, initialDetailUrl)
             } else {
-                probeSourcesFor(initialCode)
+                probeSourcesFor(initialCode, initialDetailUrl)
             }
         }
     }
@@ -731,11 +731,14 @@ fun MagnetSearchDialog(
                             modifier = Modifier.weight(1f)
                         )
                         Button(
-                            enabled = codeInput.isNotBlank(),
+                            enabled = codeInput.isNotBlank() || initialDetailUrl.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(containerColor = ToolBlue, contentColor = Color.White),
-                            onClick = { probeSourcesFor(codeInput) }
+                            onClick = {
+                                val detailForQuery = if (codeInput.trim().equals(initialCode.trim(), ignoreCase = true)) initialDetailUrl else ""
+                                probeSourcesFor(codeInput, detailForQuery)
+                            }
                         ) {
-                            Text(if (isProbingSources) "載入中" else "播放", fontSize = 12.sp)
+                            Text(if (isProbingSources) "檢索中" else "播放", fontSize = 12.sp)
                         }
                     }
 
@@ -743,6 +746,21 @@ fun MagnetSearchDialog(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (isProbingSources && visibleSources.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ToolBlueSoft)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "正在全站搜索可用片源...",
+                                    color = ToolBlue,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                         visibleSources.forEachIndexed { idx, src ->
                             val selected = idx == watchSourceIndex
                             Box(
@@ -1033,6 +1051,51 @@ fun MagnetSearchDialog(
                         })();
                     """.trimIndent()
 
+                    if (currentWatchUrl.isBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ToolSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(20.dp)
+                            ) {
+                                if (isProbingSources) {
+                                    CircularProgressIndicator(
+                                        color = ToolBlue,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "正在全站檢索「${codeInput.ifBlank { "影片" }}」的可用播放線路...",
+                                        color = ToolTextSecondary,
+                                        fontSize = 13.sp
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (codeInput.isBlank()) {
+                                            "請輸入番號、片名或直鏈後點擊「播放」"
+                                        } else {
+                                            "暫未在任何站點搜索到「$codeInput」的在線片源"
+                                        },
+                                        color = ToolTextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "可嘗試更換關鍵詞重新檢索，或切換上方「磁鏈搜尋」",
+                                        color = ToolTextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
                         factory = { ctx ->
@@ -1111,6 +1174,7 @@ fun MagnetSearchDialog(
                             }
                         }
                     )
+                    }
                 }
             }
         }

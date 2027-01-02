@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -588,76 +590,332 @@ object FeatureToolsFetcher {
         )
     }
 
-    fun buildOnlineWatchSources(rawCode: String): List<OnlineWatchSource> {
-        val code = rawCode.trim().uppercase()
-        val slug = code.lowercase()
-        return listOf(
-            OnlineWatchSource(
-                name = "Jable",
-                badge = "高清直連",
-                url = if (code.isNotEmpty()) "https://jable.tv/videos/$slug/" else "https://jable.tv/"
-            ),
-            OnlineWatchSource(
-                name = "MissAV",
-                badge = "中字線路",
-                url = if (code.isNotEmpty()) "https://missav.ws/cn/$slug" else "https://missav.ws/cn"
+    private fun isPlayableDetailUrl(rawUrl: String): Boolean {
+        val u = rawUrl.trim().lowercase()
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return false
+        val infoOnlyHosts = listOf("javbus", "javdb", "javlibrary", "dmm.co.jp", "adult.contents.fc2.com")
+        if (infoOnlyHosts.any { it in u }) return false
+        return true
+    }
+
+    private fun siteNameForUrl(rawUrl: String): String {
+        val host = runCatching { URL(rawUrl).host.lowercase() }.getOrDefault("")
+        return when {
+            "missav" in host -> "MissAV"
+            "jable" in host -> "Jable"
+            "javct" in host -> "JavCT"
+            "rou.video" in host -> "RouVideo"
+            "avtop10" in host -> "AvTop10"
+            "porn87" in host -> "Porn87"
+            "sexkbj" in host -> "SexKBJ"
+            "koreanpornmovie" in host -> "KoreanPorn"
+            "xvideos" in host -> "XVideos"
+            "xnxx" in host -> "XNXX"
+            "xhamster" in host -> "xHamster"
+            "pornhub" in host -> "Pornhub"
+            "eporner" in host -> "Eporner"
+            "redtube" in host -> "RedTube"
+            host.isNotBlank() -> host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() }
+            else -> "原站"
+        }
+    }
+
+    fun buildOnlineWatchSources(rawCode: String, detailUrl: String = ""): List<OnlineWatchSource> {
+        val cleanUrl = detailUrl.trim()
+        if (isPlayableDetailUrl(cleanUrl)) {
+            return listOf(
+                OnlineWatchSource(
+                    name = siteNameForUrl(cleanUrl),
+                    badge = "原站播放",
+                    url = cleanUrl,
+                    status = WatchSourceStatus.AVAILABLE
+                )
             )
-        )
+        }
+        return emptyList()
+    }
+
+    private fun fetchUrlBody(
+        url: String,
+        cookieProvider: (String) -> String? = { null },
+        connectTimeoutMs: Int = 4_500,
+        readTimeoutMs: Int = 5_000
+    ): Pair<Int, String> {
+        return runCatching {
+            val cookie = cookieProvider(url).orEmpty()
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = true
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                )
+                if (cookie.isNotBlank()) {
+                    setRequestProperty("Cookie", cookie)
+                }
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7")
+            }
+            val statusCode = conn.responseCode
+            val body = runCatching {
+                val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+                stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            }.getOrDefault("")
+            conn.disconnect()
+            statusCode to body
+        }.getOrDefault(0 to "")
+    }
+
+    private fun looksLikeDirectAvCode(raw: String): Boolean {
+        val up = raw.trim().uppercase()
+        if (up.isBlank() || up.any { it.code in 0x4E00..0x9FFF }) return false
+        return Regex("^[A-Z0-9]{2,8}[-_]?\\d{2,7}$").matches(up) || up.startsWith("FC2")
     }
 
     /**
-     * Checks candidate sources using WebView's existing cookies (never bypassing security checks).
-     * Only hides sources that genuinely return 404 or do not contain the requested code.
+     * Dynamically probes all supported video sites in parallel and ONLY returns sites
+     * that actually matched the requested code/keyword (or the item's own playable detailUrl).
+     * MissAV is always sorted first whenever it matches.
      */
     suspend fun probeOnlineWatchSources(
         rawCode: String,
+        detailUrl: String = "",
         cookieProvider: (String) -> String? = { null }
     ): List<OnlineWatchSource> = withContext(Dispatchers.IO) {
-        val code = rawCode.trim().uppercase()
-        val base = buildOnlineWatchSources(code)
-        if (code.isEmpty()) return@withContext base
+        val query = rawCode.trim()
+        val cleanDetail = detailUrl.trim()
+        val hits = mutableListOf<Pair<Int, OnlineWatchSource>>()
 
-        val normalizedNoDash = code.replace("-", "").lowercase()
-        val codeLow = code.lowercase()
-
-        base.map { src ->
-            runCatching {
-                val cookie = cookieProvider(src.url).orEmpty()
-                val conn = (URL(src.url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 4_500
-                    readTimeout = 5_000
-                    instanceFollowRedirects = true
-                    setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-                    )
-                    if (cookie.isNotBlank()) {
-                        setRequestProperty("Cookie", cookie)
-                    }
-                    setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7")
-                }
-                val statusCode = conn.responseCode
-                val body = runCatching {
-                    val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
-                    stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                }.getOrDefault("")
-                conn.disconnect()
-
-                val low = body.lowercase()
-                when {
-                    statusCode == 404 -> src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "無片源")
-                    statusCode in 200..299 && (low.contains(codeLow) || low.contains(normalizedNoDash)) ->
-                        src.copy(status = WatchSourceStatus.AVAILABLE, badge = "可播放")
-                    statusCode in 200..299 ->
-                        src.copy(status = WatchSourceStatus.NOT_FOUND, badge = "未收錄")
-                    else -> src.copy(status = WatchSourceStatus.UNKNOWN)
-                }
-            }.getOrElse {
-                src.copy(status = WatchSourceStatus.UNKNOWN)
-            }
+        if (isPlayableDetailUrl(cleanDetail)) {
+            hits += 95 to OnlineWatchSource(
+                name = siteNameForUrl(cleanDetail),
+                badge = "原站播放",
+                url = cleanDetail,
+                status = WatchSourceStatus.AVAILABLE
+            )
         }
+
+        if (query.isEmpty()) {
+            return@withContext hits.map { it.second }
+        }
+
+        val codeUp = query.uppercase()
+        val codeLow = query.lowercase()
+        val noDash = codeLow.replace("-", "").replace("_", "")
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val isAvCode = looksLikeDirectAvCode(query) &&
+            !codeUp.startsWith("KBJ-") && !codeUp.startsWith("KPM-") &&
+            !codeUp.startsWith("XV-") && !codeUp.startsWith("XN-") &&
+            !codeUp.startsWith("XH-") && !codeUp.startsWith("EP-") &&
+            !codeUp.startsWith("RT-") && !codeUp.startsWith("PH-") &&
+            !codeUp.startsWith("ROU-") && !codeUp.startsWith("P87-")
+
+        val probed: List<Pair<Int, OnlineWatchSource>?> = coroutineScope {
+            val jobs = mutableListOf<kotlinx.coroutines.Deferred<Pair<Int, OnlineWatchSource>?>>()
+
+            // 1. MissAV (ALWAYS priority 100 when found)
+            if (isAvCode) {
+                jobs += async(Dispatchers.IO) {
+                    val url = "https://missav.ws/cn/$codeLow"
+                    val (sc, body) = fetchUrlBody(url, cookieProvider)
+                    val low = body.lowercase()
+                    val is404 = sc == 404 || "找不到頁面" in low || "找不到页面" in low || "page not found" in low
+                    if (sc in 200..299 && !is404 && (codeLow in low || noDash in low)) {
+                        100 to OnlineWatchSource("MissAV", "中字線路", url, WatchSourceStatus.AVAILABLE)
+                    } else null
+                }
+                // 2. Jable
+                jobs += async(Dispatchers.IO) {
+                    val url = "https://jable.tv/videos/$codeLow/"
+                    val (sc, body) = fetchUrlBody(url, cookieProvider)
+                    val low = body.lowercase()
+                    val is404 = sc == 404 || "外太空也沒找到" in low || "404" in low.take(2500)
+                    if (sc in 200..299 && !is404 && (codeLow in low || noDash in low)) {
+                        80 to OnlineWatchSource("Jable", "高清直連", url, WatchSourceStatus.AVAILABLE)
+                    } else null
+                }
+                // 3. JavCT
+                jobs += async(Dispatchers.IO) {
+                    val searchUrl = "https://javct.net/search/$encoded"
+                    val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                    if (sc in 200..299) {
+                        val m = Regex("href=\"(https://javct\\.net/v/[^\"]+|/v/[^\"]+)\"", RegexOption.IGNORE_CASE)
+                            .findAll(body)
+                            .map { it.groupValues[1] }
+                            .firstOrNull { u ->
+                                val ul = u.lowercase()
+                                codeLow in ul || noDash in ul.replace("-", "")
+                            }
+                        if (m != null) {
+                            val full = if (m.startsWith("http")) m else "https://javct.net$m"
+                            75 to OnlineWatchSource("JavCT", "可播放", full, WatchSourceStatus.AVAILABLE)
+                        } else null
+                    } else null
+                }
+            }
+
+            // 4. RouVideo (Chinese domestic / 探花 / 麻豆 / 自拍)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://rou.video/search?q=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<a[^>]+href=\"(/v/[a-zA-Z0-9_-]+)\"[^>]*>.*?alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || query.length >= 2 && query.lowercase() in t
+                        }
+                    if (m != null) {
+                        70 to OnlineWatchSource("RouVideo", "可播放", "https://rou.video${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 5. AvTop10 (Chinese domestic / Madou / JAV)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://avtop10.com/search/$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<a\\s+href=\"(/[^\"/]{3,40})\"\\s+alt=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val href = match.groupValues[1]
+                            val alt = match.groupValues[2].lowercase()
+                            !href.startsWith("/actresses") && !href.startsWith("/genres") &&
+                                (codeLow in alt || noDash in alt.replace("-", "") || codeLow in href.lowercase())
+                        }
+                    if (m != null) {
+                        68 to OnlineWatchSource("AvTop10", "可播放", "https://avtop10.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 6. SexKBJ (Korean BJ)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://sexkbj.com/?s=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<a\\s+href=\"(https://sexkbj\\.com/[^\"]+/)\"[^>]*title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val u = match.groupValues[1]
+                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/")
+                        }
+                    if (m != null) {
+                        64 to OnlineWatchSource("SexKBJ", "韓國線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 7. KoreanPornMovie (Korean)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://koreanpornmovie.com/?s=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<a[^>]+href=\"(https://koreanpornmovie\\.com/[^\"]+/)\"[^>]*title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val u = match.groupValues[1]
+                            !u.contains("/category/") && !u.contains("/tag/") && !u.contains("/page/")
+                        }
+                    if (m != null) {
+                        62 to OnlineWatchSource("KoreanPorn", "韓國線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 8. XVideos (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val qParam = if (query.any { it.code in 0x4E00..0x9FFF } && query.length >= 2) {
+                    URLEncoder.encode("\"$query\"", "UTF-8")
+                } else encoded
+                val searchUrl = "https://www.xvideos.com/?k=$qParam"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<p class=\"title\"><a href=\"(/video[^\"\\s]+)\" title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || query.lowercase() in t
+                        }
+                    if (m != null) {
+                        60 to OnlineWatchSource("XVideos", "可播放", "https://www.xvideos.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 9. XNXX (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://www.xnxx.com/search/$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("<p><a href=\"(/video-[^\"]+)\" title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || query.lowercase() in t
+                        }
+                    if (m != null) {
+                        58 to OnlineWatchSource("XNXX", "可播放", "https://www.xnxx.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 10. xHamster (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://xhamster.com/search/$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("\"title\":\"([^\"]{2,140})\"[^\\}]{0,400}\"pageURL\":\"(https://xhamster\\.com/videos/[^\"]+)\"")
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[1].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || query.lowercase() in t
+                        }
+                    if (m != null) {
+                        56 to OnlineWatchSource("xHamster", "可播放", m.groupValues[2], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 11. Eporner API (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val apiUrl = "https://www.eporner.com/api/v2/video/search/?query=$encoded&per_page=3&format=json"
+                val (sc, body) = fetchUrlBody(apiUrl, cookieProvider)
+                if (sc in 200..299 && body.startsWith("{")) {
+                    val arr = runCatching { JSONObject(body).optJSONArray("videos") }.getOrNull()
+                    if (arr != null && arr.length() > 0) {
+                        var hitUrl = ""
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val t = obj.optString("title", "").lowercase()
+                            val u = obj.optString("url", "")
+                            if (u.startsWith("http") && (codeLow in t || noDash in t.replace("-", "") || query.lowercase() in t)) {
+                                hitUrl = u
+                                break
+                            }
+                        }
+                        if (hitUrl.isNotBlank()) {
+                            54 to OnlineWatchSource("Eporner", "高清", hitUrl, WatchSourceStatus.AVAILABLE)
+                        } else null
+                    } else null
+                } else null
+            }
+
+            jobs.map { runCatching { it.await() }.getOrNull() }
+        }
+
+        probed.filterNotNull().forEach { hits += it }
+
+        // Deduplicate by site name (keep highest priority, e.g. MissAV first, then 原站播放)
+        val deduped = linkedMapOf<String, Pair<Int, OnlineWatchSource>>()
+        hits.sortedByDescending { it.first }.forEach { pair ->
+            val key = pair.second.name.lowercase()
+            deduped.putIfAbsent(key, pair)
+        }
+        deduped.values.sortedByDescending { it.first }.map { it.second }
     }
 
     fun extractCodesFromText(text: String): List<String> {
