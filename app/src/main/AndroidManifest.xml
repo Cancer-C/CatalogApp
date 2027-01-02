@@ -6,6 +6,18 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tg" />
+        </intent>
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="tw.nekomimi.nekogram" />
+        <package android:name="nekox.messenger" />
+    </queries>
+
     <application
     android:allowBackup="true"
     android:usesCleartextTraffic="true"

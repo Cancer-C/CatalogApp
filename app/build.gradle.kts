@@ -82,6 +82,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
 
     implementation("com.github.tdlibx:td:1.8.56")
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
