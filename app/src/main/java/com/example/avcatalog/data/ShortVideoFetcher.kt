@@ -267,8 +267,16 @@ object ShortVideoFetcher {
         }
 
     private suspend fun fetchMultiSourcePage(page: Int): List<ShortVideoItem> = coroutineScope {
+        val douyinCats = listOf(
+            "/selected/cat_id_12/", // 抖音风
+            "/selected/cat_id_21/", // 网红
+            "/selected/cat_id_22/", // 嫩妹
+            "/selected/cat_id_9/"   // 巨乳
+        )
+        val catPath = douyinCats[(page - 1).coerceAtLeast(0) % douyinCats.size]
         val d18HomeJob = async(Dispatchers.IO) { fetchDouyin18Path("/", page) }
         val d18SelectedJob = async(Dispatchers.IO) { fetchDouyin18Path("/selected/all/", page) }
+        val d18CatJob = async(Dispatchers.IO) { fetchDouyin18Path(catPath, page) }
         val redgifsJob = async(Dispatchers.IO) { fetchRedGifsPage(page) }
         val xgroovyJob = async(Dispatchers.IO) { fetchXGroovyPage(page) }
 
@@ -276,6 +284,7 @@ object ShortVideoFetcher {
             d18SelectedJob.await(),
             redgifsJob.await(),
             xgroovyJob.await(),
+            d18CatJob.await(),
             d18HomeJob.await()
         )
         interleaveUnique(batches)
@@ -403,10 +412,13 @@ object ShortVideoFetcher {
     }
 
     private fun fetchXGroovyPage(page: Int): List<ShortVideoItem> {
+        val extraCats = listOf("amateur", "big-tits")
+        val extraCat = extraCats[(page - 1).coerceAtLeast(0) % extraCats.size]
         val pageSpecs = listOf(
             (if (page <= 1) "/gifs/" else "/gifs/$page/") to "歐美",
             (if (page <= 1) "/gifs/categories/japanese/" else "/gifs/categories/japanese/$page/") to "日本",
             (if (page <= 1) "/gifs/categories/chinese/" else "/gifs/categories/chinese/$page/") to "國產",
+            (if (page <= 1) "/gifs/categories/$extraCat/" else "/gifs/categories/$extraCat/$page/") to "歐美",
             (if (page <= 1) "/gifs/categories/asian/" else "/gifs/categories/asian/$page/") to ""
         )
         val out = mutableListOf<ShortVideoItem>()

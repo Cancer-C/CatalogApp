@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -94,7 +97,6 @@ fun ShortVideoFeedScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedCategory by remember { mutableStateOf("首頁") }
     var allVideos by remember { mutableStateOf(ShortVideoFetcher.loadCached(context)) }
     var nextPage by remember { mutableIntStateOf(4) }
     var isLoading by remember { mutableStateOf(allVideos.isEmpty()) }
@@ -108,10 +110,10 @@ fun ShortVideoFeedScreen() {
     val refreshFeed: () -> Unit = {
         scope.launch {
             isLoading = true
-            val fetched = ShortVideoFetcher.fetchInitialBatch(context, pages = 4)
+            val fetched = ShortVideoFetcher.fetchInitialBatch(context, pages = 3)
             if (fetched.isNotEmpty()) {
                 allVideos = fetched
-                nextPage = 5
+                nextPage = 4
             }
             isLoading = false
         }
@@ -136,19 +138,13 @@ fun ShortVideoFeedScreen() {
     }
 
     LaunchedEffect(Unit) {
-        if (allVideos.size < 12) {
+        val hasMultiSource = allVideos.any { it.sourceName != "douyin18" }
+        if (allVideos.size < 16 || !hasMultiSource) {
             refreshFeed()
         }
     }
 
-    val displayVideos = remember(allVideos, selectedCategory) {
-        if (selectedCategory == "首頁") {
-            allVideos
-        } else {
-            val matched = allVideos.filter { it.category == selectedCategory }
-            matched
-        }
-    }
+    val displayVideos = allVideos
 
     Box(
         modifier = Modifier
@@ -170,7 +166,7 @@ fun ShortVideoFeedScreen() {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = if (selectedCategory == "首頁") "暫無短視頻內容" else "「$selectedCategory」暫無更多視頻，點刷新載入更多",
+                            text = "暫無短視頻內容",
                             color = Color(0xCCFFFFFF),
                             fontSize = 14.sp
                         )
@@ -178,9 +174,7 @@ fun ShortVideoFeedScreen() {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(Color(0xFF2F7CF6))
-                                .clickable {
-                                    if (selectedCategory == "首頁") refreshFeed() else loadMore()
-                                }
+                                .clickable { refreshFeed() }
                                 .padding(horizontal = 20.dp, vertical = 8.dp)
                         ) {
                             Text("刷新載入", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -191,10 +185,6 @@ fun ShortVideoFeedScreen() {
 
             else -> {
                 val pagerState = rememberPagerState(pageCount = { displayVideos.size })
-
-                LaunchedEffect(selectedCategory) {
-                    pagerState.scrollToPage(0)
-                }
 
                 // Auto-load more videos when near the end
                 LaunchedEffect(pagerState.currentPage, displayVideos.size) {
@@ -242,49 +232,28 @@ fun ShortVideoFeedScreen() {
             }
         }
 
-        // Top translucent category bar: 首頁 | 日本 | 韓國 | 歐美 | 國產
+        // Minimal translucent top bar (clean pure feed + refresh button)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xAA000000), Color.Transparent)
+                        colors = listOf(Color(0x99000000), Color.Transparent)
                     )
                 )
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Spacer(modifier = Modifier.width(34.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShortVideoFetcher.CATEGORIES.forEach { cat ->
-                    val selected = cat == selectedCategory
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { selectedCategory = cat }
-                    ) {
-                        Text(
-                            text = cat,
-                            color = if (selected) Color.White else Color(0xBBFFFFFF),
-                            fontSize = if (selected) 16.sp else 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(if (selected) 20.dp else 0.dp)
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (selected) Color.White else Color.Transparent)
-                        )
-                    }
-                }
-            }
+            Text(
+                text = "首頁",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
             IconButton(
                 onClick = refreshFeed,
                 modifier = Modifier.size(34.dp)
@@ -675,13 +644,25 @@ private fun ShortCommentsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x55000000))
+                .clickable(onClick = onDismiss)
+                .imePadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.6f),
+                    .fillMaxHeight(0.62f)
+                    .clickable(enabled = false) {},
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                 color = Color(0xFFFFFFFF)
             ) {
@@ -739,7 +720,8 @@ private fun ShortCommentsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .background(Color.White)
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -748,12 +730,16 @@ private fun ShortCommentsDialog(
                             onValueChange = { draft = it },
                             placeholder = { Text("寫下評論...", fontSize = 13.sp) },
                             singleLine = true,
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(22.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF2F7CF6),
-                                unfocusedBorderColor = Color(0xFFE5E7EB)
+                                unfocusedBorderColor = Color(0xFFD5D9E0),
+                                focusedContainerColor = Color(0xFFF7F8FA),
+                                unfocusedContainerColor = Color(0xFFF7F8FA)
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
                         )
                         IconButton(
                             onClick = {
@@ -764,9 +750,9 @@ private fun ShortCommentsDialog(
                                 }
                             },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(if (draft.isNotBlank()) Color(0xFF2F7CF6) else Color(0xFFE5E7EB))
+                                .background(if (draft.isNotBlank()) Color(0xFF2F7CF6) else Color(0xFFD5D9E0))
                         ) {
                             Icon(
                                 Icons.Default.Send,

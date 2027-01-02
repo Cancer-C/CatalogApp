@@ -412,37 +412,47 @@ fun CatalogScreen(
             }
         },
         bottomBar = {
-            Column {
-                HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
-                NavigationBar(containerColor = JdbBg, tonalElevation = 0.dp) {
-                    val navItems = listOf(
-                        Triple(0, "首頁", Icons.Default.Home),
-                        Triple(1, "排行榜", Icons.Default.EmojiEvents),
-                        Triple(2, "類別", Icons.Default.Category),
-                        Triple(3, "演員", Icons.Default.Person),
-                        Triple(4, "我的", Icons.Outlined.PersonOutline)
-                    )
-                    navItems.forEach { (idx, label, icon) ->
-                        val selected = selectedTab == idx
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                if (idx in 1..3 && searchText.isNotBlank()) {
-                                    searchText = ""
-                                    if (!isSearching) onDismissSearchStatus()
-                                }
-                                selectedTab = idx
-                            },
-                            icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(21.dp)) },
-                            label = { Text(label, fontSize = 10.sp, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = JdbBlue,
-                                selectedTextColor = JdbBlue,
-                                indicatorColor = Color.Transparent,
-                                unselectedIconColor = JdbTextSecondary,
-                                unselectedTextColor = JdbTextSecondary
-                            )
+            Surface(
+                color = JdbBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.navigationBarsPadding()) {
+                    HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val navItems = listOf(
+                            Triple(0, "首頁", Icons.Default.Home),
+                            Triple(1, "排行榜", Icons.Default.EmojiEvents),
+                            Triple(2, "類別", Icons.Default.Category),
+                            Triple(3, "演員", Icons.Default.Person),
+                            Triple(4, "我的", Icons.Outlined.PersonOutline)
                         )
+                        navItems.forEach { (idx, label, icon) ->
+                            val selected = selectedTab == idx
+                            val tint = if (selected) JdbBlue else JdbTextSecondary
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable {
+                                        if (idx in 1..3 && searchText.isNotBlank()) {
+                                            searchText = ""
+                                            if (!isSearching) onDismissSearchStatus()
+                                        }
+                                        selectedTab = idx
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+                                Text(label, color = tint, fontSize = 9.sp, maxLines = 1, lineHeight = 11.sp)
+                            }
+                        }
                     }
                 }
             }
