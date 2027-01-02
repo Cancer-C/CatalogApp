@@ -932,36 +932,33 @@ fun CatalogScreen(
                     }
                     HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            newsSectionItems(
-                                articles = filteredNews,
-                                allTotalCount = newsArticles.size,
-                                countsByCategory = newsCountsByCategory,
-                                countsBySource = newsCountsBySource,
-                                selectedCategoryId = selectedNewsCategoryId,
-                                selectedSourceId = selectedNewsSourceId,
-                                isLoading = isLoadingNews,
-                                isSearchingOnline = isSearchingNews,
-                                query = newsQuery,
-                                updatedAt = newsUpdatedAt,
-                                statusNote = newsStatusNote,
-                                onQueryChange = { newsQuery = it },
-                                onSearchOnline = onSearchNewsOnline,
-                                onSelectCategory = { cat ->
-                                    selectedNewsCategoryId = cat
-                                    selectedNewsSourceId = "all"
-                                },
-                                onSelectSource = { selectedNewsSourceId = it },
-                                onRefresh = onRefreshNews,
-                                onArticleClick = { readerArticle = it },
-                                onSearchKeyword = { kw ->
-                                    showNewsDialog = false
-                                    searchText = kw
-                                    selectedTab = 1
-                                    onQuickSearch(kw)
-                                }
-                            )
-                        }
+                        NewsFeedPanel(
+                            articles = filteredNews,
+                            allArticlesCountByCategory = newsCountsByCategory,
+                            allArticlesCountBySource = newsCountsBySource,
+                            selectedCategoryId = selectedNewsCategoryId,
+                            selectedSourceId = selectedNewsSourceId,
+                            isLoading = isLoadingNews,
+                            updatedAt = newsUpdatedAt,
+                            statusNote = newsStatusNote,
+                            newsQuery = newsQuery,
+                            isSearchingNews = isSearchingNews,
+                            onNewsQueryChange = { newsQuery = it },
+                            onSearchNewsOnline = onSearchNewsOnline,
+                            onSelectCategory = { cat ->
+                                selectedNewsCategoryId = cat
+                                selectedNewsSourceId = "all"
+                            },
+                            onSelectSource = { selectedNewsSourceId = it },
+                            onRefresh = onRefreshNews,
+                            onArticleClick = { readerArticle = it },
+                            onSearchKeyword = { kw ->
+                                showNewsDialog = false
+                                searchText = kw
+                                selectedTab = 1
+                                onQuickSearch(kw)
+                            }
+                        )
                     }
                 }
             }
