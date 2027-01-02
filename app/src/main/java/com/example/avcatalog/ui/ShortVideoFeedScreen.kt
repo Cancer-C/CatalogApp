@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -703,11 +705,21 @@ private fun ShortVideoPage(
     }
 
     val player = remember(activeUrl) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            setMediaItem(MediaItem.fromUri(Uri.parse(activeUrl)))
-            prepare()
-        }
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .build()
+            .apply {
+                volume = 1.0f
+                repeatMode = Player.REPEAT_MODE_ONE
+                setMediaItem(MediaItem.fromUri(Uri.parse(activeUrl)))
+                prepare()
+            }
     }
 
     DisposableEffect(player) {
@@ -744,6 +756,7 @@ private fun ShortVideoPage(
     }
 
     LaunchedEffect(player, isActive, isPausedByUser) {
+        player.volume = if (isActive) 1.0f else 0.0f
         player.playWhenReady = isActive && !isPausedByUser
         if (isActive && !isPausedByUser) player.play() else player.pause()
     }

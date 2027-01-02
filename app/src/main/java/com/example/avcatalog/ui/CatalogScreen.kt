@@ -177,10 +177,13 @@ fun CatalogScreen(
 
     val scope = rememberCoroutineScope()
 
-    val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "FC2")
+    val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "韓國", "歐美", "FC2")
     val rankPeriods = listOf("日榜", "周榜", "月榜", "演員月榜")
     var rankDomain by rememberSaveable { mutableStateOf("有碼") }
     var rankPeriod by rememberSaveable { mutableStateOf("日榜") }
+    val extraRankBoardsByKey = remember { mutableStateMapOf<String, List<VideoCodeEntity>>() }
+    var extraRankSearchResults by remember { mutableStateOf<List<VideoCodeEntity>>(emptyList()) }
+    var isLoadingExtraRank by remember { mutableStateOf(false) }
 
     val domesticDomains = DomesticCatalogFetcher.DOMAINS
     val domesticPeriods = DomesticCatalogFetcher.PERIODS
@@ -340,18 +343,41 @@ fun CatalogScreen(
         }
     }
 
+    val refreshExtraRankBoard: (String, String) -> Unit = { dom, per ->
+        scope.launch {
+            isLoadingExtraRank = true
+            val fetched = when (dom) {
+                "韓國" -> DomesticCatalogFetcher.fetchKoreaBoard(per)
+                "歐美" -> DomesticCatalogFetcher.fetchWesternBoard(per)
+                else -> emptyList()
+            }
+            if (fetched.isNotEmpty()) {
+                extraRankBoardsByKey["$dom|$per"] = fetched
+            }
+            isLoadingExtraRank = false
+        }
+    }
+
+    val runExtraRankSearch: (String) -> Unit = { rawQ ->
+        val q = rawQ.trim()
+        if (q.isNotBlank()) {
+            scope.launch {
+                extraRankSearchResults = DomesticCatalogFetcher.searchKoreaWestern(q)
+            }
+        }
+    }
+
     val isJapanKoreaVideo: (VideoCodeEntity) -> Boolean = { item ->
         val cat = item.category
         val src = item.sourceSite.lowercase()
         !src.startsWith("domestic") &&
             !cat.contains("國產") &&
-            !cat.contains("国产") &&
-            !cat.contains("歐美") &&
-            !cat.contains("欧美")
+            !cat.contains("国产")
     }
 
     val searchResultCodes = remember(
         codes, allDiscoveryPool, domesticBoardsByKey.size, domesticSearchResults,
+        extraRankBoardsByKey.size, extraRankSearchResults,
         searchText, aliasVersion, activeResultMode
     ) {
         when (activeResultMode) {
@@ -367,6 +393,12 @@ fun CatalogScreen(
                 val merged = linkedMapOf<String, VideoCodeEntity>()
                 codes.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
                 allDiscoveryPool.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                extraRankBoardsByKey.values.flatten().filter(isJapanKoreaVideo).forEach {
+                    merged.putIfAbsent(it.code.uppercase(), it)
+                }
+                extraRankSearchResults.filter(isJapanKoreaVideo).forEach {
+                    merged.putIfAbsent(it.code.uppercase(), it)
+                }
                 merged.values.filter { item ->
                     queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
                 }.sortedByDescending { item ->
@@ -536,7 +568,7 @@ fun CatalogScreen(
                     TopSearchHeader(
                         query = searchText,
                         isSearching = tabSearching,
-                        placeholder = if (isDomesticTab) "搜索國產影片、麻豆、網紅..." else "搜索日韓番號、女優名...",
+                        placeholder = if (isDomesticTab) "搜索國產影片、麻豆、網紅..." else "搜索日韓/歐美番號、女優、韓國BJ...",
                         onQueryChange = {
                             if (it != searchText && !isSearching) onDismissSearchStatus()
                             searchText = it
@@ -552,6 +584,7 @@ fun CatalogScreen(
                                     activeResultMode = "日韓搜索"
                                     activeResultActorSite = ""
                                     onQuickSearch(searchText)
+                                    runExtraRankSearch(searchText)
                                 }
                             } else if (!isDomesticTab) {
                                 onOpenFetch()
@@ -742,11 +775,23 @@ fun CatalogScreen(
 
                 1 -> {
                     val boardKey = "$rankDomain|$rankPeriod"
-                    val rawBoard = rankingsByKey[boardKey].orEmpty()
-                        .ifEmpty { rankingsByKey["$rankDomain|日榜"].orEmpty() }
-                        .ifEmpty { categoryCodesByKey[rankDomain].orEmpty() }
-                    val boardCodes = remember(rawBoard, filteredCodes, searchText, aliasVersion, advFilter) {
-                        val source = (if (rawBoard.isNotEmpty()) rawBoard else filteredCodes).filter(isJapanKoreaVideo)
+                    val isExtraDomain = rankDomain == "韓國" || rankDomain == "歐美"
+                    val extraBoard = extraRankBoardsByKey[boardKey].orEmpty()
+                    val rawBoard = if (rankDomain == "韓國") {
+                        extraBoard
+                    } else if (rankDomain == "歐美") {
+                        val mergedEu = linkedMapOf<String, VideoCodeEntity>()
+                        extraBoard.forEach { mergedEu.putIfAbsent(it.code.uppercase(), it) }
+                        rankingsByKey[boardKey].orEmpty().forEach { mergedEu.putIfAbsent(it.code.uppercase(), it) }
+                        rankingsByKey["歐美|日榜"].orEmpty().forEach { mergedEu.putIfAbsent(it.code.uppercase(), it) }
+                        mergedEu.values.toList()
+                    } else {
+                        rankingsByKey[boardKey].orEmpty()
+                            .ifEmpty { rankingsByKey["$rankDomain|日榜"].orEmpty() }
+                            .ifEmpty { categoryCodesByKey[rankDomain].orEmpty() }
+                    }
+                    val boardCodes = remember(rawBoard, filteredCodes, searchText, aliasVersion, advFilter, rankDomain) {
+                        val source = (if (rawBoard.isNotEmpty() || isExtraDomain) rawBoard else filteredCodes).filter(isJapanKoreaVideo)
                         source.filter { item ->
                             val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
                             val actorOk = advActorMatcher == null || advActorMatcher(arrayOf(item.actressName, item.title))
@@ -758,20 +803,27 @@ fun CatalogScreen(
                     }
                     val rankedActresses = remember(mergedActresses, rankDomain, searchText, aliasVersion) {
                         mergedActresses.filter { item ->
-                            if (item.tags.contains("男優") || item.tags.contains("有碼(男)") || item.tags.contains("歐美")) return@filter false
+                            if (item.tags.contains("男優") || item.tags.contains("有碼(男)")) return@filter false
                             val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
                             val domOk = when (rankDomain) {
                                 "無碼" -> item.tags.contains("無碼")
+                                "歐美" -> item.tags.contains("歐美")
                                 "FC2" -> item.tags.contains("FC2")
-                                else -> !item.tags.contains("FC2賣家")
+                                else -> !item.tags.contains("FC2賣家") && !item.tags.contains("歐美")
                             }
                             qOk && domOk
                         }.sortedByDescending {
                             (if (it.tags.contains("推薦")) 2 else 0) + (if (it.avatarUrl.isNotBlank()) 1 else 0)
                         }
                     }
-                    LaunchedEffect(selectedTab, rankDomain, rankPeriod, rawBoard.size, rankedActresses.size) {
-                        if (!isLoadingHub) {
+                    LaunchedEffect(selectedTab, rankDomain, rankPeriod, rawBoard.size, extraBoard.size, rankedActresses.size) {
+                        if (isExtraDomain && rankPeriod != "演員月榜") {
+                            val attemptKey = "extra_$boardKey"
+                            if (!isLoadingExtraRank && extraBoard.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
+                                autoAttemptedKeys[attemptKey] = true
+                                refreshExtraRankBoard(rankDomain, rankPeriod)
+                            }
+                        } else if (!isLoadingHub) {
                             if (rankPeriod == "演員月榜") {
                                 val attemptKey = "rank_actor_$rankDomain"
                                 if (rankedActresses.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
@@ -794,12 +846,18 @@ fun CatalogScreen(
                         periods = rankPeriods,
                         selectedPeriod = rankPeriod,
                         onSelectPeriod = { rankPeriod = it },
-                        updatedAt = rankingsUpdatedAt,
+                        updatedAt = if (isExtraDomain) "" else rankingsUpdatedAt,
                         statusNote = hubStatusNote,
-                        isLoading = isLoadingHub,
+                        isLoading = if (isExtraDomain) isLoadingExtraRank else isLoadingHub,
                         codes = boardCodes,
                         rankedActresses = rankedActresses,
-                        onRefresh = { onRefreshRankBoard(rankDomain, rankPeriod) },
+                        onRefresh = {
+                            if (isExtraDomain && rankPeriod != "演員月榜") {
+                                refreshExtraRankBoard(rankDomain, rankPeriod)
+                            } else {
+                                onRefreshRankBoard(rankDomain, rankPeriod)
+                            }
+                        },
                         onOpenFilter = { showAdvancedSheet = true },
                         onCardClick = { detailItem = it.toDetailItem() },
                         onActorClick = openActorMovies
@@ -965,12 +1023,15 @@ fun CatalogScreen(
         var fetchedGallery by remember(item.code, item.pageUrl) {
             mutableStateOf(JavBusFetcher.getCachedPreviewGallery(item.code))
         }
+        val isExternalCatalog = item.entity.sourceSite.startsWith("domestic") ||
+            item.entity.sourceSite == "korea" ||
+            item.entity.sourceSite == "western"
         var isLoadingGallery by remember(item.code, item.pageUrl) {
-            mutableStateOf(fetchedGallery == null && !item.entity.sourceSite.startsWith("domestic"))
+            mutableStateOf(fetchedGallery == null && !isExternalCatalog)
         }
 
         LaunchedEffect(item.code, item.pageUrl) {
-            if (item.entity.sourceSite.startsWith("domestic")) {
+            if (isExternalCatalog) {
                 isLoadingGallery = false
                 return@LaunchedEffect
             }

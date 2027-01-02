@@ -129,7 +129,7 @@ object ShortVideoFetcher {
     private const val XGROOVY_ORIGIN = "https://xgroovy.com"
 
     private const val CACHE_PREFS = "short_feed_cache"
-    private const val KEY_ITEMS = "cached_items_json"
+    private const val KEY_ITEMS = "cached_items_audio_v2"
 
     @Volatile
     private var cachedRedGifsToken: String = ""
@@ -427,6 +427,7 @@ object ShortVideoFetcher {
         return buildList {
             for (i in 0 until gifs.length()) {
                 val g = gifs.optJSONObject(i) ?: continue
+                if (!g.optBoolean("hasAudio", false)) continue
                 val id = g.optString("id").trim()
                 if (id.isBlank()) continue
                 val urls = g.optJSONObject("urls") ?: continue
@@ -505,6 +506,7 @@ object ShortVideoFetcher {
             for (m in blockRegex.findAll(html)) {
                 val attrs = m.groupValues[1]
                 val inner = m.groupValues[2]
+                if (!attr(attrs, "data-hasAudio").equals("true", ignoreCase = true)) continue
                 val gid = attr(attrs, "data-gif-id")
                 val preview = attr(attrs, "data-preview")
                 val full = attr(attrs, "data-full")
