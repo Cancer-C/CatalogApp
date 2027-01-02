@@ -590,12 +590,21 @@ object FeatureToolsFetcher {
         )
     }
 
+    private val PLAYABLE_VIDEO_HOSTS = listOf(
+        "missav.", "jable.tv", "javct.net", "javmost.",
+        "rou.video", "avbebe.com", "avtop10.com", "91porny.com",
+        "sexkbj.com", "koreanpornmovie.com",
+        "xvideos.com", "xnxx.com", "xhamster.com",
+        "eporner.com", "redtube.com", "drtuber.com",
+        "tnaflix.com", "youporn.com", "pornone.com", "pornhub.com"
+    )
+
     private fun isPlayableDetailUrl(rawUrl: String): Boolean {
         val u = rawUrl.trim().lowercase()
         if (!(u.startsWith("http://") || u.startsWith("https://"))) return false
-        val infoOnlyHosts = listOf("javbus", "javdb", "javlibrary", "dmm.co.jp", "adult.contents.fc2.com")
-        if (infoOnlyHosts.any { it in u }) return false
-        return true
+        val host = runCatching { URL(u).host.lowercase() }.getOrDefault("")
+        if (host.isBlank()) return false
+        return PLAYABLE_VIDEO_HOSTS.any { it in host }
     }
 
     private fun siteNameForUrl(rawUrl: String): String {
@@ -604,15 +613,11 @@ object FeatureToolsFetcher {
             "missav" in host -> "MissAV"
             "jable" in host -> "Jable"
             "javct" in host -> "JavCT"
-            "jav.guru" in host -> "JavGuru"
-            "javmix" in host -> "JavMix"
             "javmost" in host -> "JavMost"
             "rou.video" in host -> "RouVideo"
             "avbebe" in host -> "AvBebe"
-            "madou.club" in host -> "MadouClub"
             "91porny" in host -> "91Porny"
             "avtop10" in host -> "AvTop10"
-            "porn87" in host -> "Porn87"
             "sexkbj" in host -> "SexKBJ"
             "koreanpornmovie" in host -> "KoreanPorn"
             "xvideos" in host -> "XVideos"
@@ -767,41 +772,7 @@ object FeatureToolsFetcher {
                         } else null
                     } else null
                 }
-                // 3b. JavGuru
-                jobs += async(Dispatchers.IO) {
-                    val searchUrl = "https://jav.guru/?s=$encoded"
-                    val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
-                    if (sc in 200..299) {
-                        val m = Regex("href=\"(https://jav\\.guru/\\d+/[^\"]+)\"", RegexOption.IGNORE_CASE)
-                            .findAll(body)
-                            .map { it.groupValues[1] }
-                            .firstOrNull { u ->
-                                val ul = u.lowercase()
-                                codeLow in ul || noDash in ul.replace("-", "")
-                            }
-                        if (m != null) {
-                            74 to OnlineWatchSource("JavGuru", "可播放", m, WatchSourceStatus.AVAILABLE)
-                        } else null
-                    } else null
-                }
-                // 3c. JavMix
-                jobs += async(Dispatchers.IO) {
-                    val searchUrl = "https://javmix.tv/?s=$encoded"
-                    val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
-                    if (sc in 200..299) {
-                        val m = Regex("href=\"(https://javmix\\.tv/video/[^\"]+)\"", RegexOption.IGNORE_CASE)
-                            .findAll(body)
-                            .map { it.groupValues[1] }
-                            .firstOrNull { u ->
-                                val ul = u.lowercase()
-                                codeLow in ul || noDash in ul.replace("-", "")
-                            }
-                        if (m != null) {
-                            73 to OnlineWatchSource("JavMix", "可播放", m, WatchSourceStatus.AVAILABLE)
-                        } else null
-                    } else null
-                }
-                // 3d. JavMost
+                // 3b. JavMost
                 jobs += async(Dispatchers.IO) {
                     val url = "https://www5.javmost.com/$codeUp/"
                     val (sc, body) = fetchUrlBody(url, cookieProvider)
@@ -960,23 +931,6 @@ object FeatureToolsFetcher {
                         if (hitUrl.isNotBlank()) {
                             54 to OnlineWatchSource("Eporner", "高清", hitUrl, WatchSourceStatus.AVAILABLE)
                         } else null
-                    } else null
-                } else null
-            }
-
-            // 12. MadouClub (Chinese Domestic / 麻豆 / 探花)
-            jobs += async(Dispatchers.IO) {
-                val searchUrl = "https://madou.club/?s=$encoded"
-                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
-                if (sc in 200..299) {
-                    val m = Regex("href=\"(https://madou\\.club/[^\"]+\\.html)\"[^>]*>.*?<h2[^>]*><a[^>]*>([^<]+)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                        .findAll(body)
-                        .firstOrNull { match ->
-                            val t = match.groupValues[2].lowercase()
-                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
-                        }
-                    if (m != null) {
-                        66 to OnlineWatchSource("MadouClub", "國產線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
                     } else null
                 } else null
             }

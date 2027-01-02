@@ -838,6 +838,7 @@ fun MagnetSearchDialog(
                             "popads", "popcash", "propellerads", "juicyads", "trafficjunky", "trafficstars",
                             "adsterra", "clickadilla", "hilltopads", "jads.co", "a-ads.com", "plugrush",
                             "twinrdengine", "onclkds", "trackwilltrk", "xlivrdr", "mnaspm", "bngpt",
+                            "whitetrafsa", "widgets/wrapper", "widgets/v4",
                             "doubleclick.net", "googlesyndication", "googleadservices", "adservice.google",
                             "googletagmanager", "google-analytics", "histats.com", "mc.yandex",
                             "ero-advertising", "adserver", "popunder", "vast-ad", "preroll"
@@ -994,18 +995,35 @@ fun MagnetSearchDialog(
                                 }
                             }
 
+                            var adIframeRe = /whitetrafsa|stripchat|chaturbate|livejasmin|bongacams|myavlive|xlovecam|doppiocdn|strpst|exoclick|tsyndicate|magsrv|realsrv|doubleclick|googlesyndication|widgets\/|banner|popunder|ads\./i;
+
+                            function isVisiblePlayerBox(el) {
+                                if (!el) return false;
+                                var cls = ((el.className || '') + ' ' + (el.id || '')).toLowerCase();
+                                if (/\bpreview\b|\bhidden\b/.test(cls)) return false;
+                                try {
+                                    var cs = window.getComputedStyle(el);
+                                    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+                                } catch (e) {}
+                                var r = el.getBoundingClientRect();
+                                return r.width >= 180 && r.height >= 120;
+                            }
+
                             function findRealPlayer() {
-                                var selectors = '.plyr, .video-player, #player, .video-js, .dplayer, .artplayer-app, .jwplayer, #video-play, #video_player, #html5video';
-                                var direct = document.querySelector(selectors);
-                                if (direct && direct.getBoundingClientRect().height >= 80) return direct;
+                                var selectors = '.plyr, .video-player, #player, .video-js, .dplayer, .artplayer-app, .jwplayer, #video-play, #video_player, #html5video, #EPvideo, #player-container, .player-container';
+                                var directs = document.querySelectorAll(selectors);
+                                for (var d = 0; d < directs.length; d++) {
+                                    if (isVisiblePlayerBox(directs[d])) return directs[d];
+                                }
                                 var videos = document.querySelectorAll('video');
                                 var best = null;
                                 var bestArea = 0;
                                 for (var i = 0; i < videos.length; i++) {
                                     var v = videos[i];
+                                    if (!isVisiblePlayerBox(v)) continue;
                                     var r = v.getBoundingClientRect();
                                     var area = r.width * r.height;
-                                    if (area > bestArea && r.height >= 80) {
+                                    if (area > bestArea) {
                                         bestArea = area;
                                         best = v;
                                     }
@@ -1013,16 +1031,28 @@ fun MagnetSearchDialog(
                                 if (best) {
                                     return best.closest(selectors + ', .aspect-w-16, .aspect-video, .player-box, .video-box, .embed-responsive') || best;
                                 }
+                                // Match any large non-ad video iframe (covers JavCT f4scdn.com/e/..., SexKBJ, AvBebe, etc.)
                                 var iframes = document.querySelectorAll('iframe');
+                                var bestIfr = null;
+                                var bestIfrArea = 0;
                                 for (var j = 0; j < iframes.length; j++) {
                                     var ifr = iframes[j];
-                                    var s = (ifr.getAttribute('src') || '').toLowerCase();
-                                    if ((s.indexOf('embed') !== -1 || s.indexOf('player') !== -1 || s.indexOf('stream') !== -1 || s.indexOf('dood') !== -1 || s.indexOf('voe') !== -1) &&
-                                        ifr.getBoundingClientRect().height >= 120) {
-                                        return ifr;
+                                    var s = (ifr.getAttribute('src') || ifr.getAttribute('data-src') || '').toLowerCase();
+                                    if (adIframeRe.test(s)) continue;
+                                    if (!isVisiblePlayerBox(ifr)) continue;
+                                    var ir = ifr.getBoundingClientRect();
+                                    var ia = ir.width * ir.height;
+                                    var isVideoHost = /\/e\/|embed|player|stream|video|hls|m3u8|f4scdn|dood|voe|filemoon|mixdrop|streamtape|vidguard|ok\.ru|vk\.com/.test(s);
+                                    var score = ia + (isVideoHost ? 500000 : 0);
+                                    if (score > bestIfrArea) {
+                                        bestIfrArea = score;
+                                        bestIfr = ifr;
                                     }
                                 }
-                                return direct || null;
+                                if (bestIfr) {
+                                    return bestIfr.closest('.embed-responsive, .player-box, .video-box, .aspect-video, .video-player, #player') || bestIfr;
+                                }
+                                return null;
                             }
 
                             function findTitleElement() {
@@ -1039,7 +1069,8 @@ fun MagnetSearchDialog(
 
                                 var player = findRealPlayer();
                                 removeAdsAndOverlays(player);
-                                if (!player) return;
+                                // Wait until a REAL visible player is mounted before pruning page (prevents black screens on Alpine/Vue/React pages!)
+                                if (!player || !isVisiblePlayerBox(player)) return;
 
                                 var cid = 'catalog-clean-player-style';
                                 if (!document.getElementById(cid)) {
@@ -1065,7 +1096,7 @@ fun MagnetSearchDialog(
                                 if (title) mark(title);
 
                                 // Walk ALL ancestors of player up to document.body and hide EVERY sibling not on keep path!
-                                // This guarantees zero top/bottom ad banners and zero related-video grids on ALL sites (91Porny, RouVideo, SexKBJ, etc.)
+                                // Preserve ancestor display/background so flex/grid/Plyr players never turn black.
                                 var anc = player;
                                 while (anc && anc !== document.documentElement) {
                                     var parent = anc.parentElement;
@@ -1079,13 +1110,11 @@ fun MagnetSearchDialog(
                                             ch.style.setProperty('display', 'none', 'important');
                                         }
                                     }
-                                    if (anc !== document.body) {
-                                        anc.style.setProperty('display', 'block', 'important');
+                                    if (anc !== document.body && anc !== player) {
                                         anc.style.setProperty('visibility', 'visible', 'important');
                                         anc.style.setProperty('opacity', '1', 'important');
                                         anc.style.setProperty('margin-top', '0', 'important');
                                         anc.style.setProperty('padding-top', '0', 'important');
-                                        anc.style.setProperty('background', '#111111', 'important');
                                     }
                                     anc = parent;
                                 }

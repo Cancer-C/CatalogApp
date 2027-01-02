@@ -130,13 +130,6 @@ object DomesticCatalogFetcher {
                 fetchAvBebe(page = pageNum, categoryLabel = "國產·$domain")
             }
         }
-        val madouJob = async(Dispatchers.IO) {
-            if (domain in listOf("探花", "水宜方")) {
-                fetchMadouClubSearch(query = domain, categoryLabel = "國產·$domain")
-            } else {
-                fetchMadouClub(page = pageNum, categoryLabel = "國產·$domain")
-            }
-        }
         val p91Job = async(Dispatchers.IO) {
             if (domain in listOf("探花", "水宜方")) {
                 fetch91PornySearch(query = domain, categoryLabel = "國產·$domain")
@@ -167,15 +160,6 @@ object DomesticCatalogFetcher {
         val drJob = async(Dispatchers.IO) {
             fetchDrTuber(query = searchKw, categoryLabel = "國產·$domain", domesticOnly = true, matchedQuery = if (domain in listOf("探花", "水宜方")) domain else "")
         }
-        val porn87Job = async(Dispatchers.IO) {
-            if (domain in listOf("精選", "台灣", "國產自拍")) {
-                fetchPorn87Domestic(page = pageNum, categoryLabel = "國產·$domain")
-            } else if (domain in listOf("探花", "水宜方")) {
-                fetchPorn87Search(query = domain, categoryLabel = "國產·$domain")
-            } else {
-                emptyList()
-            }
-        }
         val phJob = async(Dispatchers.IO) {
             if (domain in listOf("水宜方", "探花")) {
                 fetchPornhubChinese(query = domain, categoryLabel = "國產·$domain", matchedQuery = domain)
@@ -187,7 +171,6 @@ object DomesticCatalogFetcher {
         val merged = linkedMapOf<String, VideoCodeEntity>()
         rouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avbebeJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-        madouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         p91Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avtopJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
@@ -195,7 +178,6 @@ object DomesticCatalogFetcher {
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-        porn87Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         phJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
 
         prioritizeChineseTitles(merged.values.toList(), boostQuery = if (domain in listOf("探花", "水宜方", "麻豆")) domain else "")
@@ -210,9 +192,6 @@ object DomesticCatalogFetcher {
         }
         val avbebeJob = async(Dispatchers.IO) {
             fetchAvBebeSearch(query = q, categoryLabel = "國產搜索")
-        }
-        val madouJob = async(Dispatchers.IO) {
-            fetchMadouClubSearch(query = q, categoryLabel = "國產搜索")
         }
         val p91Job = async(Dispatchers.IO) {
             fetch91PornySearch(query = q, categoryLabel = "國產搜索")
@@ -239,9 +218,6 @@ object DomesticCatalogFetcher {
         val drJob = async(Dispatchers.IO) {
             fetchDrTuber(query = q, categoryLabel = "國產搜索", domesticOnly = true, matchedQuery = q)
         }
-        val porn87Job = async(Dispatchers.IO) {
-            fetchPorn87Search(query = q, categoryLabel = "國產搜索")
-        }
         val phJob = async(Dispatchers.IO) {
             fetchPornhubChinese(query = q, categoryLabel = "國產搜索", matchedQuery = q)
         }
@@ -249,7 +225,6 @@ object DomesticCatalogFetcher {
         val merged = linkedMapOf<String, VideoCodeEntity>()
         rouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avbebeJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-        madouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         p91Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avtopJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvQuotedJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
@@ -257,7 +232,6 @@ object DomesticCatalogFetcher {
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
-        porn87Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         phJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvDirectJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
 
@@ -845,8 +819,8 @@ object DomesticCatalogFetcher {
                     if (id.isBlank() || title.isBlank()) continue
                     val thumb = v.optJSONObject("default_thumb")?.optString("src").orEmpty().trim()
                     val lenMin = v.optString("length_min").trim()
-                    val embed = v.optString("embed").trim()
-                    val pageUrl = embed.ifBlank { v.optString("url").trim() }
+                    val pageUrl = v.optString("url").trim()
+                    if (pageUrl.isBlank()) continue
                     add(
                         VideoCodeEntity(
                             code = "EP-$id",
