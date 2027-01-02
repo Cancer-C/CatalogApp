@@ -123,6 +123,20 @@ object DomesticCatalogFetcher {
         val rouJob = async(Dispatchers.IO) {
             fetchRouVideo(path = rouTag, page = pageNum, categoryLabel = "國產·$domain", matchedQuery = if (domain in listOf("探花", "水宜方")) domain else "")
         }
+        val madouJob = async(Dispatchers.IO) {
+            if (domain in listOf("探花", "水宜方")) {
+                fetchMadouClubSearch(query = domain, categoryLabel = "國產·$domain")
+            } else {
+                fetchMadouClub(page = pageNum, categoryLabel = "國產·$domain")
+            }
+        }
+        val p91Job = async(Dispatchers.IO) {
+            if (domain in listOf("探花", "水宜方")) {
+                fetch91PornySearch(query = domain, categoryLabel = "國產·$domain")
+            } else {
+                fetch91Porny(page = pageNum, categoryLabel = "國產·$domain")
+            }
+        }
         val avtopJob = async(Dispatchers.IO) {
             if (domain in listOf("探花", "水宜方")) {
                 fetchAvTop10Search(query = domain, categoryLabel = "國產·$domain", matchedQuery = domain)
@@ -139,6 +153,12 @@ object DomesticCatalogFetcher {
         }
         val xhJob = async(Dispatchers.IO) {
             fetchXHamster(query = searchKw, categoryLabel = "國產·$domain", domesticOnly = true, matchedQuery = if (domain in listOf("探花", "水宜方")) domain else "")
+        }
+        val tnaJob = async(Dispatchers.IO) {
+            fetchTnaFlix(query = searchKw, categoryLabel = "國產·$domain", domesticOnly = true, matchedQuery = if (domain in listOf("探花", "水宜方")) domain else "")
+        }
+        val drJob = async(Dispatchers.IO) {
+            fetchDrTuber(query = searchKw, categoryLabel = "國產·$domain", domesticOnly = true, matchedQuery = if (domain in listOf("探花", "水宜方")) domain else "")
         }
         val porn87Job = async(Dispatchers.IO) {
             if (domain in listOf("精選", "台灣", "國產自拍")) {
@@ -159,10 +179,14 @@ object DomesticCatalogFetcher {
 
         val merged = linkedMapOf<String, VideoCodeEntity>()
         rouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        madouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        p91Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avtopJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xnxxJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         porn87Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         phJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
 
@@ -175,6 +199,12 @@ object DomesticCatalogFetcher {
 
         val rouJob = async(Dispatchers.IO) {
             fetchRouVideo(path = "/search?q=${URLEncoder.encode(q, "UTF-8")}", page = 1, categoryLabel = "國產搜索", matchedQuery = q)
+        }
+        val madouJob = async(Dispatchers.IO) {
+            fetchMadouClubSearch(query = q, categoryLabel = "國產搜索")
+        }
+        val p91Job = async(Dispatchers.IO) {
+            fetch91PornySearch(query = q, categoryLabel = "國產搜索")
         }
         val avtopJob = async(Dispatchers.IO) {
             fetchAvTop10Search(query = q, categoryLabel = "國產搜索", matchedQuery = q)
@@ -192,6 +222,12 @@ object DomesticCatalogFetcher {
         val xhJob = async(Dispatchers.IO) {
             fetchXHamster(query = q, categoryLabel = "國產搜索", domesticOnly = true, matchedQuery = q)
         }
+        val tnaJob = async(Dispatchers.IO) {
+            fetchTnaFlix(query = q, categoryLabel = "國產搜索", domesticOnly = true, matchedQuery = q)
+        }
+        val drJob = async(Dispatchers.IO) {
+            fetchDrTuber(query = q, categoryLabel = "國產搜索", domesticOnly = true, matchedQuery = q)
+        }
         val porn87Job = async(Dispatchers.IO) {
             fetchPorn87Search(query = q, categoryLabel = "國產搜索")
         }
@@ -201,10 +237,14 @@ object DomesticCatalogFetcher {
 
         val merged = linkedMapOf<String, VideoCodeEntity>()
         rouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        madouJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        p91Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         avtopJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvQuotedJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xnxxJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         porn87Job.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         phJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvDirectJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
@@ -212,7 +252,7 @@ object DomesticCatalogFetcher {
         prioritizeChineseTitles(merged.values.toList(), boostQuery = q)
     }
 
-    // ==================== 2. 日韓區：韓國（7 站聚合）+ 歐美實測源 ====================
+    // ==================== 2. 日韓區：韓國（9 站聚合）+ 歐美（6 站聚合） ====================
 
     suspend fun fetchKoreaBoard(period: String): List<VideoCodeEntity> = coroutineScope {
         val pageNum = when (period) {
@@ -232,6 +272,12 @@ object DomesticCatalogFetcher {
         val xhJob = async(Dispatchers.IO) {
             fetchXHamster(query = "korean bj", categoryLabel = "韓國", domesticOnly = false, targetSite = "korea", actressPrefix = "韓國BJ")
         }
+        val drJob = async(Dispatchers.IO) {
+            fetchDrTuber(query = "korean", categoryLabel = "韓國", domesticOnly = false, targetSite = "korea", actressPrefix = "韓國BJ")
+        }
+        val tnaJob = async(Dispatchers.IO) {
+            fetchTnaFlix(query = "korean", categoryLabel = "韓國", domesticOnly = false, targetSite = "korea", actressPrefix = "韓國")
+        }
         val epJob = async(Dispatchers.IO) {
             fetchEporner(query = "korean", order = if (period == "日榜") "latest" else "top-weekly", perPage = 24, categoryLabel = "韓國", targetSite = "korea", actressPrefix = "韓國")
         }
@@ -242,6 +288,8 @@ object DomesticCatalogFetcher {
         val merged = linkedMapOf<String, VideoCodeEntity>()
         kbjP1.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         kpmJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xnxxJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
@@ -269,6 +317,12 @@ object DomesticCatalogFetcher {
         val xnxxJob = async(Dispatchers.IO) {
             fetchXnxx(query = "american", page = pageNum - 1, categoryLabel = "歐美", domesticOnly = false)
         }
+        val drJob = async(Dispatchers.IO) {
+            fetchDrTuber(query = "american", categoryLabel = "歐美", domesticOnly = false)
+        }
+        val tnaJob = async(Dispatchers.IO) {
+            fetchTnaFlix(query = "american", categoryLabel = "歐美", domesticOnly = false)
+        }
         val epornerJob = async(Dispatchers.IO) {
             fetchEporner(query = "american", order = order, perPage = 30, categoryLabel = "歐美", targetSite = "western", actressPrefix = "歐美")
         }
@@ -279,6 +333,8 @@ object DomesticCatalogFetcher {
         val merged = linkedMapOf<String, VideoCodeEntity>()
         xvJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         epornerJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xnxxJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         rtJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         merged.values.toList()
@@ -302,6 +358,14 @@ object DomesticCatalogFetcher {
             fetchXHamster(query = q, categoryLabel = "日韓歐美", domesticOnly = false)
                 .filterNot { isPureDomesticChinese(it.title) }
         }
+        val drJob = async(Dispatchers.IO) {
+            fetchDrTuber(query = q, categoryLabel = "日韓歐美", domesticOnly = false)
+                .filterNot { isPureDomesticChinese(it.title) }
+        }
+        val tnaJob = async(Dispatchers.IO) {
+            fetchTnaFlix(query = q, categoryLabel = "日韓歐美", domesticOnly = false)
+                .filterNot { isPureDomesticChinese(it.title) }
+        }
         val epJob = async(Dispatchers.IO) {
             fetchEporner(query = q, order = "top-weekly", perPage = 20, categoryLabel = "日韓歐美", targetSite = "western", actressPrefix = "日韓歐美")
                 .filterNot { isPureDomesticChinese(it.title) }
@@ -314,6 +378,8 @@ object DomesticCatalogFetcher {
         val merged = linkedMapOf<String, VideoCodeEntity>()
         kbjJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         kpmJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        drJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+        tnaJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xvJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xnxxJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
         xhJob.await().forEach { merged.putIfAbsent(it.code.uppercase(), it) }
@@ -794,6 +860,170 @@ object DomesticCatalogFetcher {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun fetchMadouClub(page: Int, categoryLabel: String): List<VideoCodeEntity> {
+        val url = if (page <= 1) "https://madou.club/" else "https://madou.club/page/$page"
+        return parseMadouClubHtml(httpGet(url).getOrDefault(""), categoryLabel)
+    }
+
+    private fun fetchMadouClubSearch(query: String, categoryLabel: String): List<VideoCodeEntity> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        return parseMadouClubHtml(httpGet("https://madou.club/?s=$encoded").getOrDefault(""), categoryLabel, query)
+    }
+
+    private fun parseMadouClubHtml(html: String, categoryLabel: String, matchedQuery: String = ""): List<VideoCodeEntity> {
+        if (html.isBlank()) return emptyList()
+        val artRegex = Regex("<article[^>]*>(.*?)</article>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val out = linkedMapOf<String, VideoCodeEntity>()
+        for (m in artRegex.findAll(html)) {
+            val chunk = m.groupValues[1]
+            val href = Regex("href=\"(https://madou\\.club/[^\"]+\\.html)\"", RegexOption.IGNORE_CASE)
+                .find(chunk)?.groupValues?.get(1)?.trim().orEmpty()
+            val cover = Regex("data-src=\"(https?://[^\"]+)\"", RegexOption.IGNORE_CASE)
+                .find(chunk)?.groupValues?.get(1)?.trim().orEmpty()
+            val titleRaw = Regex("<h2[^>]*><a[^>]*>([^<]+)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(chunk)?.groupValues?.get(1).orEmpty()
+            val title = decodeHtml(titleRaw).trim()
+            if (href.isBlank() || title.isBlank() || cover.isBlank()) continue
+            if (!isPureDomesticChinese(title, matchedQuery)) continue
+            val code = "MD-${(href.hashCode() and 0x7FFFFFFF).toString().take(6)}"
+            out.putIfAbsent(
+                code,
+                VideoCodeEntity(
+                    code = code,
+                    actressName = "麻豆原創",
+                    title = title,
+                    category = categoryLabel,
+                    coverUrl = cover,
+                    detailUrl = href,
+                    sourceSite = "domestic"
+                )
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun fetch91Porny(page: Int, categoryLabel: String): List<VideoCodeEntity> {
+        val url = if (page <= 1) "https://91porny.com/" else "https://91porny.com/video/category/latest/$page"
+        return parse91PornyHtml(httpGet(url).getOrDefault(""), categoryLabel)
+    }
+
+    private fun fetch91PornySearch(query: String, categoryLabel: String): List<VideoCodeEntity> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        return parse91PornyHtml(httpGet("https://91porny.com/search?keywords=$encoded").getOrDefault(""), categoryLabel, query)
+    }
+
+    private fun parse91PornyHtml(html: String, categoryLabel: String, matchedQuery: String = ""): List<VideoCodeEntity> {
+        if (html.isBlank()) return emptyList()
+        val cardRegex = Regex(
+            "href=\"(/video/view/([a-z0-9]+))\".*?url\\(['\"]((?:https?:)?//[^'\"]+)['\"]\\).*?<a[^>]+class=\"title[^\"]*\"[^>]*>([^<]+)<",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val out = linkedMapOf<String, VideoCodeEntity>()
+        for (m in cardRegex.findAll(html)) {
+            val href = m.groupValues[1].trim()
+            val vid = m.groupValues[2].trim()
+            val rawCover = m.groupValues[3].trim()
+            val cover = if (rawCover.startsWith("//")) "https:$rawCover" else rawCover
+            val title = decodeHtml(m.groupValues[4]).trim()
+            if (title.isBlank() || cover.isBlank()) continue
+            if (!isPureDomesticChinese(title, matchedQuery)) continue
+            val code = "91P-${vid.take(8).uppercase(Locale.ROOT)}"
+            out.putIfAbsent(
+                code,
+                VideoCodeEntity(
+                    code = code,
+                    actressName = "91自拍",
+                    title = title,
+                    category = categoryLabel,
+                    coverUrl = cover,
+                    detailUrl = "https://91porny.com$href",
+                    sourceSite = "domestic"
+                )
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun fetchTnaFlix(
+        query: String,
+        categoryLabel: String,
+        domesticOnly: Boolean,
+        matchedQuery: String = "",
+        targetSite: String = if (domesticOnly) "domestic" else "western",
+        actressPrefix: String = if (domesticOnly) "國產" else "歐美"
+    ): List<VideoCodeEntity> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val html = httpGet("https://www.tnaflix.com/search?what=$encoded").getOrDefault("")
+        if (html.isBlank()) return emptyList()
+        val cardRegex = Regex(
+            "href=\"(https://www\\.tnaflix\\.com/[^\"]+/video(\\d+)[^\"]*)\"[^>]*>\\s*<img[^>]+src=\"(https?://[^\"]+)\"[^>]*alt=\"([^\"]+)\"",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val out = linkedMapOf<String, VideoCodeEntity>()
+        for (m in cardRegex.findAll(html)) {
+            val href = m.groupValues[1].trim()
+            val vid = m.groupValues[2].trim()
+            val cover = m.groupValues[3].trim()
+            val title = decodeHtml(m.groupValues[4]).trim()
+            if (title.isBlank() || cover.isBlank()) continue
+            if (domesticOnly && !isPureDomesticChinese(title, matchedQuery)) continue
+            val code = "TNA-$vid"
+            out.putIfAbsent(
+                code,
+                VideoCodeEntity(
+                    code = code,
+                    actressName = actressPrefix,
+                    title = title,
+                    category = categoryLabel,
+                    coverUrl = cover,
+                    detailUrl = href,
+                    sourceSite = targetSite
+                )
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun fetchDrTuber(
+        query: String,
+        categoryLabel: String,
+        domesticOnly: Boolean,
+        matchedQuery: String = "",
+        targetSite: String = if (domesticOnly) "domestic" else "western",
+        actressPrefix: String = if (domesticOnly) "國產" else "歐美"
+    ): List<VideoCodeEntity> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val html = httpGet("https://www.drtuber.com/search/videos/$encoded").getOrDefault("")
+        if (html.isBlank()) return emptyList()
+        val cardRegex = Regex(
+            "href=\"(/video/(\\d+)/[^\"]+)\"[^>]*>.*?<img[^>]+src=\"(https?://[^\"]+)\"[^>]*alt=\"([^\"]+)\"",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val out = linkedMapOf<String, VideoCodeEntity>()
+        for (m in cardRegex.findAll(html)) {
+            val href = m.groupValues[1].trim()
+            val vid = m.groupValues[2].trim()
+            val cover = m.groupValues[3].trim()
+            val title = decodeHtml(m.groupValues[4]).trim()
+            if (title.isBlank() || cover.isBlank()) continue
+            if (domesticOnly && !isPureDomesticChinese(title, matchedQuery)) continue
+            val code = "DRT-$vid"
+            out.putIfAbsent(
+                code,
+                VideoCodeEntity(
+                    code = code,
+                    actressName = actressPrefix,
+                    title = title,
+                    category = categoryLabel,
+                    coverUrl = cover,
+                    detailUrl = "https://www.drtuber.com$href",
+                    sourceSite = targetSite
+                )
+            )
+        }
+        return out.values.toList()
     }
 
     private fun unescapeJsonString(raw: String): String {

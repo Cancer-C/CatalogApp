@@ -604,7 +604,12 @@ object FeatureToolsFetcher {
             "missav" in host -> "MissAV"
             "jable" in host -> "Jable"
             "javct" in host -> "JavCT"
+            "jav.guru" in host -> "JavGuru"
+            "javmix" in host -> "JavMix"
+            "javmost" in host -> "JavMost"
             "rou.video" in host -> "RouVideo"
+            "madou.club" in host -> "MadouClub"
+            "91porny" in host -> "91Porny"
             "avtop10" in host -> "AvTop10"
             "porn87" in host -> "Porn87"
             "sexkbj" in host -> "SexKBJ"
@@ -612,6 +617,8 @@ object FeatureToolsFetcher {
             "xvideos" in host -> "XVideos"
             "xnxx" in host -> "XNXX"
             "xhamster" in host -> "xHamster"
+            "tnaflix" in host -> "TNAFlix"
+            "drtuber" in host -> "DrTuber"
             "pornhub" in host -> "Pornhub"
             "eporner" in host -> "Eporner"
             "redtube" in host -> "RedTube"
@@ -752,6 +759,49 @@ object FeatureToolsFetcher {
                             val full = if (m.startsWith("http")) m else "https://javct.net$m"
                             75 to OnlineWatchSource("JavCT", "可播放", full, WatchSourceStatus.AVAILABLE)
                         } else null
+                    } else null
+                }
+                // 3b. JavGuru
+                jobs += async(Dispatchers.IO) {
+                    val searchUrl = "https://jav.guru/?s=$encoded"
+                    val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                    if (sc in 200..299) {
+                        val m = Regex("href=\"(https://jav\\.guru/\\d+/[^\"]+)\"", RegexOption.IGNORE_CASE)
+                            .findAll(body)
+                            .map { it.groupValues[1] }
+                            .firstOrNull { u ->
+                                val ul = u.lowercase()
+                                codeLow in ul || noDash in ul.replace("-", "")
+                            }
+                        if (m != null) {
+                            74 to OnlineWatchSource("JavGuru", "可播放", m, WatchSourceStatus.AVAILABLE)
+                        } else null
+                    } else null
+                }
+                // 3c. JavMix
+                jobs += async(Dispatchers.IO) {
+                    val searchUrl = "https://javmix.tv/?s=$encoded"
+                    val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                    if (sc in 200..299) {
+                        val m = Regex("href=\"(https://javmix\\.tv/video/[^\"]+)\"", RegexOption.IGNORE_CASE)
+                            .findAll(body)
+                            .map { it.groupValues[1] }
+                            .firstOrNull { u ->
+                                val ul = u.lowercase()
+                                codeLow in ul || noDash in ul.replace("-", "")
+                            }
+                        if (m != null) {
+                            73 to OnlineWatchSource("JavMix", "可播放", m, WatchSourceStatus.AVAILABLE)
+                        } else null
+                    } else null
+                }
+                // 3d. JavMost
+                jobs += async(Dispatchers.IO) {
+                    val url = "https://www5.javmost.com/$codeUp/"
+                    val (sc, body) = fetchUrlBody(url, cookieProvider)
+                    val low = body.lowercase()
+                    if (sc in 200..299 && (codeLow in low || noDash in low) && "404" !in low.take(2000)) {
+                        72 to OnlineWatchSource("JavMost", "可播放", url, WatchSourceStatus.AVAILABLE)
                     } else null
                 }
             }
@@ -900,6 +950,74 @@ object FeatureToolsFetcher {
                         if (hitUrl.isNotBlank()) {
                             54 to OnlineWatchSource("Eporner", "高清", hitUrl, WatchSourceStatus.AVAILABLE)
                         } else null
+                    } else null
+                } else null
+            }
+
+            // 12. MadouClub (Chinese Domestic / 麻豆 / 探花)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://madou.club/?s=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(https://madou\\.club/[^\"]+\\.html)\"[^>]*>.*?<h2[^>]*><a[^>]*>([^<]+)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        66 to OnlineWatchSource("MadouClub", "國產線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 13. 91Porny (Chinese Domestic / 91 / 探花)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://91porny.com/search?keywords=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(/video/view/[a-z0-9]+)\"[^>]*>([^<]{2,120})<", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        65 to OnlineWatchSource("91Porny", "國產線路", "https://91porny.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 14. TNAFlix (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://www.tnaflix.com/search?what=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(https://www\\.tnaflix\\.com/[^\"]+/video\\d+[^\"]*)\"[^>]*>\\s*<img[^>]+alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        53 to OnlineWatchSource("TNAFlix", "可播放", m.groupValues[1], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 15. DrTuber (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://www.drtuber.com/search/videos/$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(/video/\\d+/[^\"]+)\"[^>]*>.*?<img[^>]+alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        52 to OnlineWatchSource("DrTuber", "可播放", "https://www.drtuber.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
                     } else null
                 } else null
             }
