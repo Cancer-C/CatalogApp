@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,7 +50,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -59,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,14 +72,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -92,6 +96,24 @@ import com.example.avcatalog.data.ShortVideoFetcher
 import com.example.avcatalog.data.ShortVideoItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private val SHORT_SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.5f, 2.0f, 3.0f)
+
+private fun formatShortSpeed(speed: Float): String = when (speed) {
+    0.75f -> "0.75x"
+    1.0f -> "1x"
+    1.5f -> "1.5x"
+    2.0f -> "2x"
+    3.0f -> "3x"
+    else -> "${speed}x"
+}
+
+private fun formatShortTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%02d:%02d", min, sec)
+}
 
 @Composable
 fun ShortVideoFeedScreen() {
@@ -109,6 +131,8 @@ fun ShortVideoFeedScreen() {
     var favoredIds by remember { mutableStateOf(ShortFeedSocialStore.getFavorites(context)) }
     var commentTarget by remember { mutableStateOf<ShortVideoItem?>(null) }
     var commentVersion by remember { mutableIntStateOf(0) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var showSpeedPicker by remember { mutableStateOf(false) }
 
     val refreshFeed: () -> Unit = {
         scope.launch {
@@ -228,6 +252,8 @@ fun ShortVideoFeedScreen() {
                         isLiked = isLiked,
                         isFav = isFav,
                         localCommentCount = localCommentCount,
+                        playbackSpeed = playbackSpeed,
+                        onOpenSpeedPicker = { showSpeedPicker = true },
                         onToggleLike = {
                             ShortFeedSocialStore.toggleLike(context, item.id)
                             likedIds = ShortFeedSocialStore.getLikes(context)
@@ -248,6 +274,18 @@ fun ShortVideoFeedScreen() {
             }
         }
 
+        // Long-press playback speed picker overlay (0.75x / 1x / 1.5x / 2x / 3x)
+        if (showSpeedPicker) {
+            ShortSpeedPickerOverlay(
+                currentSpeed = playbackSpeed,
+                onSelectSpeed = { speed ->
+                    playbackSpeed = speed
+                    showSpeedPicker = false
+                },
+                onDismiss = { showSpeedPicker = false }
+            )
+        }
+
         // In-window local comments sheet (never clips input behind system nav bar or Dialog window!)
         commentTarget?.let { target ->
             ShortCommentsDialog(
@@ -255,6 +293,79 @@ fun ShortVideoFeedScreen() {
                 onCommentAdded = { commentVersion++ },
                 onDismiss = { commentTarget = null }
             )
+        }
+    }
+}
+
+@Composable
+private fun ShortSpeedPickerOverlay(
+    currentSpeed: Float,
+    onSelectSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x66000000))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = false) {},
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            color = Color(0xF21A1B1E)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "倍速播放",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "關閉", tint = Color(0xAAFFFFFF))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SHORT_SPEED_OPTIONS.forEach { spd ->
+                        val selected = spd == currentSpeed
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) Color(0xFF2F7CF6) else Color(0xFF2C2E33))
+                                .clickable { onSelectSpeed(spd) }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = formatShortSpeed(spd),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
         }
     }
 }
@@ -267,19 +378,26 @@ private fun ShortVideoPage(
     isLiked: Boolean,
     isFav: Boolean,
     localCommentCount: Int,
+    playbackSpeed: Float,
+    onOpenSpeedPicker: () -> Unit,
     onToggleLike: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenComments: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     var useBackupLine by remember(item.id) { mutableStateOf(false) }
     val activeUrl = if (useBackupLine && item.backupStreamUrl.isNotBlank()) item.backupStreamUrl else item.streamUrl
 
     var isPausedByUser by remember(item.id) { mutableStateOf(false) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
-    var isTempBoost by remember(item.id) { mutableStateOf(false) }
     var progress by remember(item.id) { mutableFloatStateOf(0f) }
+    var durationMs by remember(item.id) { mutableLongStateOf(0L) }
+    var currentPosMs by remember(item.id) { mutableLongStateOf(0L) }
+    var isDraggingProgress by remember(item.id) { mutableStateOf(false) }
+    var dragProgress by remember(item.id) { mutableFloatStateOf(0f) }
+    var trackWidthPx by remember(item.id) { mutableIntStateOf(1) }
     var heartBurstTick by remember { mutableIntStateOf(0) }
     var showHeartBurst by remember { mutableStateOf(false) }
     var playError by remember(item.id) { mutableStateOf(false) }
@@ -296,7 +414,10 @@ private fun ShortVideoPage(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) playError = false
+                if (state == Player.STATE_READY) {
+                    playError = false
+                    if (player.duration > 0L) durationMs = player.duration
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -320,18 +441,22 @@ private fun ShortVideoPage(
         if (isActive && !isPausedByUser) player.play() else player.pause()
     }
 
-    LaunchedEffect(player, isTempBoost) {
-        player.playbackParameters = PlaybackParameters(if (isTempBoost) 2.0f else 1.0f)
+    LaunchedEffect(player, playbackSpeed) {
+        player.playbackParameters = PlaybackParameters(playbackSpeed)
     }
 
     LaunchedEffect(player, isActive) {
         while (isActive) {
             val dur = player.duration
             val pos = player.currentPosition
-            if (dur > 0L && pos >= 0L) {
-                progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            if (dur > 0L) {
+                durationMs = dur
+                if (!isDraggingProgress && pos >= 0L) {
+                    currentPosMs = pos
+                    progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                }
             }
-            delay(350L)
+            delay(200L)
         }
     }
 
@@ -347,6 +472,13 @@ private fun ShortVideoPage(
         targetValue = if (showHeartBurst) 1.15f else 0.7f,
         label = "heartBurst"
     )
+
+    val displayedFraction = if (isDraggingProgress) dragProgress else progress
+    val displayedPosMs = if (isDraggingProgress && durationMs > 0L) {
+        (dragProgress * durationMs).toLong().coerceIn(0L, durationMs)
+    } else {
+        currentPosMs
+    }
 
     Box(
         modifier = Modifier
@@ -368,7 +500,7 @@ private fun ShortVideoPage(
             }
         )
 
-        // Tap / Double-tap Like / Long-press 2.0x gesture layer
+        // Tap pause / Double-tap Like / Long-press Speed Picker gesture layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -379,11 +511,7 @@ private fun ShortVideoPage(
                             onDoubleTapLike()
                             heartBurstTick++
                         },
-                        onLongPress = { isTempBoost = true },
-                        onPress = {
-                            tryAwaitRelease()
-                            if (isTempBoost) isTempBoost = false
-                        }
+                        onLongPress = { onOpenSpeedPicker() }
                     )
                 }
         )
@@ -439,41 +567,48 @@ private fun ShortVideoPage(
             )
         }
 
-        // 2.0x boost badge
-        AnimatedVisibility(
-            visible = isTempBoost,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 74.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xAA000000))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text("2.0x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
         // Bottom gradient scrim for readability
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(225.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color(0xBB000000))
+                        colors = listOf(Color.Transparent, Color(0xCC000000))
                     )
                 )
         )
+
+        // Floating scrub time preview while dragging progress bar
+        AnimatedVisibility(
+            visible = isDraggingProgress && durationMs > 0L,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 110.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xCC000000))
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "${formatShortTime(displayedPosMs)} / ${formatShortTime(durationMs)}",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
 
         // Right-side Douyin action rail (Like / Comment / Favorite / Switch Line)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 36.dp),
+                .padding(end = 12.dp, bottom = 52.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -554,12 +689,12 @@ private fun ShortVideoPage(
             }
         }
 
-        // Bottom-left caption & tags
+        // Bottom-left caption & tags (raised above fixed progress bar)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.78f)
-                .padding(start = 14.dp, bottom = 26.dp),
+                .padding(start = 14.dp, bottom = 42.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
@@ -573,6 +708,22 @@ private fun ShortVideoPage(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(item.category, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                if (playbackSpeed != 1.0f) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xAA000000))
+                            .clickable { onOpenSpeedPicker() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = formatShortSpeed(playbackSpeed),
+                            color = Color(0xFFFFD54F),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
                 if (item.durationText.isNotBlank()) {
                     Text(item.durationText, color = Color(0xDDFFFFFF), fontSize = 11.sp)
@@ -600,16 +751,104 @@ private fun ShortVideoPage(
             }
         }
 
-        // Ultra-slim bottom playback progress bar
-        LinearProgressIndicator(
-            progress = { progress },
-            color = Color.White,
-            trackColor = Color(0x33FFFFFF),
+        // Fixed draggable bottom progress bar (tap or drag to seek)
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(2.dp)
-        )
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = formatShortTime(displayedPosMs),
+                color = Color(0xDDFFFFFF),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            val thumbDiameter = if (isDraggingProgress) 14.dp else 10.dp
+            val trackHeight = if (isDraggingProgress) 5.dp else 3.dp
+            val thumbRadiusPx = with(density) { (thumbDiameter / 2).roundToPx() }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp)
+                    .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1) }
+                    .pointerInput(item.id, durationMs) {
+                        detectTapGestures { offset ->
+                            if (durationMs > 0L) {
+                                val frac = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                                val targetMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                                player.seekTo(targetMs)
+                                currentPosMs = targetMs
+                                progress = frac
+                            }
+                        }
+                    }
+                    .pointerInput(item.id, durationMs) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                isDraggingProgress = true
+                                dragProgress = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                dragProgress = (change.position.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                val targetFrac = dragProgress
+                                isDraggingProgress = false
+                                if (durationMs > 0L) {
+                                    val targetMs = (targetFrac * durationMs).toLong().coerceIn(0L, durationMs)
+                                    player.seekTo(targetMs)
+                                    currentPosMs = targetMs
+                                    progress = targetFrac
+                                }
+                            },
+                            onDragCancel = {
+                                isDraggingProgress = false
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                // Background track
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x4DFFFFFF))
+                )
+                // Active filled track
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(displayedFraction.coerceIn(0f, 1f))
+                        .height(trackHeight)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White)
+                )
+                // Draggable circular thumb
+                val thumbX = ((displayedFraction.coerceIn(0f, 1f) * trackWidthPx).toInt() - thumbRadiusPx)
+                    .coerceIn(0, (trackWidthPx - thumbRadiusPx * 2).coerceAtLeast(0))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbX, 0) }
+                        .size(thumbDiameter)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+            }
+
+            Text(
+                text = if (durationMs > 0L) formatShortTime(durationMs) else item.durationText.ifBlank { "00:00" },
+                color = Color(0xBBFFFFFF),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
