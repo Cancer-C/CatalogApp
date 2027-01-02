@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2027-01-02T03:58:56Z",
+  "updatedAt": "2027-01-02T14:01:07Z",
   "categories": [
     {
       "id": "news",
@@ -23,7 +23,7 @@
     "playno1": "html (20)",
     "idolblog": "wp-cat-api (15)",
     "avrankingmtm": "rss (1)",
-    "zetsubou": "wp-api (15)",
+    "zetsubou": "rss (10)",
     "mygreatjav": "wp-api (15)",
     "sfunhk": "empty",
     "avleague": "html (24)",
@@ -32,8 +32,21 @@
     "clickme": "empty",
     "jpnightlife": "wp-api (15)"
   },
-  "total": 154,
+  "total": 149,
   "articles": [
+    {
+      "id": "avno1tw_68026",
+      "sourceId": "avno1tw",
+      "sourceName": "AVNo1台灣",
+      "categoryId": "news",
+      "categoryName": "業界情報",
+      "title": "驚！拍寫真卻被逼拍A片的她宣布引退！",
+      "summary": "不是才來台灣舉辦活動嗎？怎麼突然不做了？ 葉月まゆ(葉月真由)、宣布引退。 在發表的聲明當中，葉月 […]",
+      "url": "https://avno1tw.com/archives/68026",
+      "coverUrl": "https://avno1tw.com/wp-content/uploads/2027/01/thumb.jpg",
+      "publishedAt": "2027-01-02",
+      "codes": []
+    },
     {
       "id": "avno1tw_68023",
       "sourceId": "avno1tw",
@@ -208,20 +221,20 @@
       ]
     },
     {
-      "id": "avno1tw_67967",
-      "sourceId": "avno1tw",
-      "sourceName": "AVNo1台灣",
+      "id": "playno1_4732552855",
+      "sourceId": "playno1",
+      "sourceName": "PlayNo1",
       "categoryId": "news",
       "categoryName": "業界情報",
-      "title": "最後的活動結束！君島みお(君島美緒)引退！",
-      "summary": "君島みお(君島美緒)沒了！ 她是在社群上宣布了生涯終結的決定：在12月27日的2027年月曆活動結束後 […]",
-      "url": "https://avno1tw.com/archives/67967",
-      "coverUrl": "https://avno1tw.com/wp-content/uploads/2026/12/thumb.jpg",
-      "publishedAt": "2026-12-02",
+      "title": "驚！拍寫真卻被逼拍A片的她宣布引退！",
+      "summary": "不是才來台灣舉辦活動嗎？怎麼突然不做了？ 葉月まゆ(葉月真由)、宣布引退。 在發表的聲明當中，葉月まゆ(葉月真由)說在這段時間裡遇見了許多人也受到了大家的支持，真的非常感謝，這段身為AV女優所度 ...",
+      "url": "http://www.playno1.com/article-45301-1.html",
+      "coverUrl": "http://www.playio1.com/attachment/portal/202701/02/160135mt4ulau394jl6dee.jpg200x200.jpg",
+      "publishedAt": "2027-01-02",
       "codes": []
     },
     {
-      "id": "playno1_831877328",
+      "id": "playno1_141290023",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -234,7 +247,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4791798758",
+      "id": "playno1_9757109661",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -247,7 +260,7 @@
       "codes": []
     },
     {
-      "id": "playno1_7929793927",
+      "id": "playno1_478696216",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -262,7 +275,7 @@
       ]
     },
     {
-      "id": "playno1_9175106484",
+      "id": "playno1_739243227",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -275,7 +288,7 @@
       "codes": []
     },
     {
-      "id": "playno1_7223413155",
+      "id": "playno1_3231918969",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -288,7 +301,7 @@
       "codes": []
     },
     {
-      "id": "playno1_2818261768",
+      "id": "playno1_8138725272",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -301,7 +314,7 @@
       "codes": []
     },
     {
-      "id": "playno1_9452818389",
+      "id": "playno1_135113509",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -314,7 +327,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5052932858",
+      "id": "playno1_1059394037",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -327,7 +340,7 @@
       "codes": []
     },
     {
-      "id": "playno1_6864275707",
+      "id": "playno1_1533784596",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -340,7 +353,7 @@
       "codes": []
     },
     {
-      "id": "playno1_4420014236",
+      "id": "playno1_9274452669",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -353,7 +366,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5904063419",
+      "id": "playno1_9314131158",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -366,7 +379,7 @@
       "codes": []
     },
     {
-      "id": "playno1_5443463292",
+      "id": "playno1_5732194404",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -381,7 +394,7 @@
       ]
     },
     {
-      "id": "playno1_3507834938",
+      "id": "playno1_2019164161",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -394,7 +407,7 @@
       "codes": []
     },
     {
-      "id": "playno1_3485881852",
+      "id": "playno1_2570390",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -407,7 +420,7 @@
       "codes": []
     },
     {
-      "id": "playno1_9709440817",
+      "id": "playno1_3404923613",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -420,7 +433,7 @@
       "codes": []
     },
     {
-      "id": "playno1_7719057356",
+      "id": "playno1_643320486",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -433,7 +446,7 @@
       "codes": []
     },
     {
-      "id": "playno1_9277982503",
+      "id": "playno1_9444912417",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -446,7 +459,7 @@
       "codes": []
     },
     {
-      "id": "playno1_21024062",
+      "id": "playno1_879869303",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -459,7 +472,7 @@
       "codes": []
     },
     {
-      "id": "playno1_9958241781",
+      "id": "playno1_1118485370",
       "sourceId": "playno1",
       "sourceName": "PlayNo1",
       "categoryId": "news",
@@ -474,16 +487,16 @@
       ]
     },
     {
-      "id": "playno1_787446571",
-      "sourceId": "playno1",
-      "sourceName": "PlayNo1",
+      "id": "idolblog_304613",
+      "sourceId": "idolblog",
+      "sourceName": "Idol-Blog",
       "categoryId": "news",
       "categoryName": "業界情報",
-      "title": "【速報】2027年4月、根尾あかり(根尾明里)引退。",
-      "summary": "又一個！ 昨天瀧本雫葉發表引退宣言，最後一支作品將會在明年的3月發行；今天早上透過一連串的動作讓我們明白了星宮一花真正的心意，她透過使用五年條款告訴大家自己不玩了；然後輪到「根尾あかり(根尾明里) ...",
-      "url": "http://www.playno1.com/article-45279-1.html",
-      "coverUrl": "http://www.playio1.com/attachment/portal/202612/24/114543z88moneudzz7auea.jpeg200x200.jpg",
-      "publishedAt": "2026-12-02",
+      "title": "【70%OFF】MGS「お年玉！プレステージ新作セール」開催！新春の人気新作・注目作品が期間限定セール中！",
+      "summary": "",
+      "url": "https://m.idol-blog.com/av-actress/304613.html",
+      "coverUrl": "https://imgf25.imgxyqpdrs.xyz/otakara/rnew/2027/1/shinnsyuu27010100.jpg",
+      "publishedAt": "2027-01-02",
       "codes": []
     },
     {
@@ -596,7 +609,7 @@
       "sourceName": "Idol-Blog",
       "categoryId": "news",
       "categoryName": "業界情報",
-      "title": "【MGS15周年記念 100円セール】超長時間作品も含む46本追加！人気プレステージ作品もワンコイン継続中！",
+      "title": "【MGS15周年記念 100円セール】超長時間作品も含む45本追加！人気プレステージ作品もワンコイン継続中！",
       "summary": "",
       "url": "https://m.idol-blog.com/av-actress/289107.html",
       "coverUrl": "https://imgf25.imgxyqpdrs.xyz/otakara/rnew/2026/7/th00.jpg",
@@ -669,20 +682,7 @@
       "codes": []
     },
     {
-      "id": "idolblog_236372",
-      "sourceId": "idolblog",
-      "sourceName": "Idol-Blog",
-      "categoryId": "news",
-      "categoryName": "業界情報",
-      "title": "新妻ゆうか(YUUKA)、写真集ヌードがエロい！奇跡の31歳美女の全裸乳首、綺麗！",
-      "summary": "",
-      "url": "https://m.idol-blog.com/av-actress/236372.html",
-      "coverUrl": "https://imgf25.imgxyqpdrs.xyz/otakara/rnew/2026/12/261224yuka00.jpg",
-      "publishedAt": "2026-12-02",
-      "codes": []
-    },
-    {
-      "id": "avrankingmtm_816867726",
+      "id": "avrankingmtm_9851734360",
       "sourceId": "avrankingmtm",
       "sourceName": "AV排行巨乳",
       "categoryId": "ranking",
@@ -695,7 +695,7 @@
       "codes": []
     },
     {
-      "id": "zetsubou_122696",
+      "id": "zetsubou_9247440924",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -703,12 +703,12 @@
       "title": "2027年【FANZA】年始年末の半額セールで買うべきオススメAV作品をまとめた！『50%OFF』",
       "summary": "FANZAセール攻略ガイドへ 明けましておめでとう！ おめでとう！ 【2026-2027】年末年始50％OFFキャンペーン 最新 現在最新 第10弾 についてまとめている 2027年1月1日更新 終了 1月4日 朝9:59 実質土日の2日間 セール終了は夜じゃなく、 朝の9:59終了 なので注意してくれ 今年もついに 『冬の動画（AV）50％OFFキャンペー",
       "url": "https://zetsubou.jp/fanza-wintersale-2027/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/winter-2027-09-eye.webp",
-      "publishedAt": "2026-12-01",
+      "coverUrl": "https://zetsubou.jp/wp-content/uploads/winter-2027-10-head.webp",
+      "publishedAt": "2026-12-11",
       "codes": []
     },
     {
-      "id": "zetsubou_2885",
+      "id": "zetsubou_5486921875",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -716,12 +716,12 @@
       "title": "【2026年】熟女AV女優おすすめランキングTOP10+美熟女15人｜人気人妻女優も厳選",
       "summary": "ランキングまとめ記事へ 『熟女』というワードがFANZAでもっとも検索されているワードだと知っているだろうか？ たくさんの男たちが、この生きづらい世の中で、熟女特有の大人の色気・包容力・癒しを求めている こ […]",
       "url": "https://zetsubou.jp/jukujo/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/mikr00092jp-2.jpg",
-      "publishedAt": "2026-08-01",
+      "coverUrl": "",
+      "publishedAt": "2026-08-14",
       "codes": []
     },
     {
-      "id": "zetsubou_198",
+      "id": "zetsubou_2173506735",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -729,12 +729,12 @@
       "title": "『問答無用 強制子宮破壊』バッキー事件の全容とAV作品まとめ",
       "summary": "はじめに このサイトではさんざんレイプ系のオススメAVを紹介しているが、今回は『コレクター』というメーカーの作品の紹介したい え？バッキーじゃないの？ と思うかもしれないが このメーカー 元『バッキー』だぞ […]",
       "url": "https://zetsubou.jp/collector/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/collector-eye.jpg",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_186",
+      "id": "zetsubou_3632847872",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -742,12 +742,12 @@
       "title": "【超完全まとめ】2027年のおすすめ人気AV女優＆全ジャンル作品完全リスト！これ一つで全てがわかる！",
       "summary": "作成中 2026年秋ごろ公開予定！ ふふふ 焦らないで・・・",
       "url": "https://zetsubou.jp/av-2027/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/av-2027-eye.jpg",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_182",
+      "id": "zetsubou_1037292877",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -755,12 +755,12 @@
       "title": "【全AV・無修正まとめ】坂口杏里（ANRI）のAVを見てみた！FANZA＆FC2",
       "summary": "坂口杏里ってAV出てたよな？ どの作品だっけ？ という人のためにまとめてみた 個人的にも興味があったし、書き留めておかないと忘れてしまうとも思ったからだ AV活動期間：2016年～2018年 無修正（裏）：2021年～2 […]",
       "url": "https://zetsubou.jp/sakaguchi-anri/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/eye-sakaguchi-anri.png",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_179",
+      "id": "zetsubou_4342914007",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -768,12 +768,12 @@
       "title": "【女の楽園】レズAV・エロ動画おすすめ50選【2026年最新】レズビアン・百合の人気作品ランキング",
       "summary": "美人女優 純愛 マニア ハード TOP マニアックAVまとめへ ―――触れ合う手、重なる唇、交わる体 そのすべてに、激しさよりも「やさしさ」が満ちている この記事では独自の目線で選定したクオリティの高いレズAVを紹介して […]",
       "url": "https://zetsubou.jp/lesbiatopia/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/lesbian-eye.webp",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_138",
+      "id": "zetsubou_6854793102",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -781,12 +781,12 @@
       "title": "【超過激】マニアックAV記事ランキング｜SM・レイプ・輪姦・鬼畜系・男の娘・レズまで完全網羅",
       "summary": "ランキング記事総合へ 普通のAVでは満足できないどころか、もはや刺激すら感じない―― そんな業の深い変態紳士たちが最後に行きつくのが、一般人が決して踏み入れられない過激でマニアックな世界だ タブーを犯す覚悟はできているだ […]",
       "url": "https://zetsubou.jp/maniac-ranking/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/same00083jp-2.webp",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_134",
+      "id": "zetsubou_8229384042",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -794,12 +794,12 @@
       "title": "【禁断の無料AV】エロ動画・無修正サイトを楽しむための方法と注意点を運営者が語る",
       "summary": "エロ動画まとめへ まさか、金払ってAV見てる奴いないよな？ 今日は無料エロ動画サイトについて解説したい XvideosやPornhubなどの海外や国内の無料アダルトサイト それだけじゃなく、無 […]",
       "url": "https://zetsubou.jp/ero-douga/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/urvrsp00403jp-3.webp",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_113",
+      "id": "zetsubou_3661002631",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -807,12 +807,12 @@
       "title": "【おすすめAV完全まとめ】2026年の人気のAV・女優ランキング・全エロ動画リスト！",
       "summary": "女優 新人 VR マニア ジャンル 全ての知識と情熱を費やした ―――魂の「AVまとめ」だ はじめに 美人女優も、変態的なマニアック作品も、最先端のVRも、毎月デビューする新人や無料エロ動画情 […]",
       "url": "https://zetsubou.jp/av-2026/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/av-2026-eye.webp",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_109",
+      "id": "zetsubou_9855237097",
       "sourceId": "zetsubou",
       "sourceName": "絕望巨乳榜",
       "categoryId": "ranking",
@@ -820,73 +820,21 @@
       "title": "【2026年最新】貧乳・スレンダーAV女優ランキングTOP10＋厳選80人｜ちっぱい・Aカップ・微乳の名作",
       "summary": "ランキングまとめへ ここに『小さな胸の神髄』を集めた ── 貧乳・ちっぱいの世界にようこそ！ この記事では2026年の活躍を参考に2027年で輝く貧乳・スレンダーAV女優たちを紹介する 今このページを見てる […]",
       "url": "https://zetsubou.jp/hinnyu/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/hinnyu-eye.webp",
-      "publishedAt": "2026-05-01",
+      "coverUrl": "",
+      "publishedAt": "2026-05-14",
       "codes": []
     },
     {
-      "id": "zetsubou_105",
-      "sourceId": "zetsubou",
-      "sourceName": "絕望巨乳榜",
+      "id": "mygreatjav_7044",
+      "sourceId": "mygreatjav",
+      "sourceName": "MyGreatJAV",
       "categoryId": "ranking",
       "categoryName": "排行推薦",
-      "title": "【おっぱい戦闘力】巨乳・爆乳AV女優ランキング40選！美乳・超乳・新人・殿堂入りまで徹底解説",
-      "summary": "ランキングまとめ記事へ 巨乳で可愛い子の価値がわからないのか！ と叫び出したい衝動を抑えながら、街を歩ってる 目次 はじめに｜12万作品から 巨乳と爆乳の違いとは？ 巨乳とは 爆乳とは 巨乳と爆乳のまとめ […]",
-      "url": "https://zetsubou.jp/kyonyu/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/kyonyu-eye-1.webp",
-      "publishedAt": "2026-05-01",
-      "codes": []
-    },
-    {
-      "id": "zetsubou_101",
-      "sourceId": "zetsubou",
-      "sourceName": "絕望巨乳榜",
-      "categoryId": "ranking",
-      "categoryName": "排行推薦",
-      "title": "【俺たちの憧れ】かわいいショートカットAV女優30選！2026年の1位はこの子だ【ボブ・短髪も】",
-      "summary": "ランキング記事総合へ ﻿―――ショートカットの女性は好きですか？ ショートカットの女性が好みで、そんな子のAVを見たくてここを訪れたのではないだろうか？ 過去にショートカットのおすすめのAV女優さんについて […]",
-      "url": "https://zetsubou.jp/short-hair/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/short-hair-2027-eye.webp",
-      "publishedAt": "2026-05-01",
-      "codes": []
-    },
-    {
-      "id": "zetsubou_98",
-      "sourceId": "zetsubou",
-      "sourceName": "絕望巨乳榜",
-      "categoryId": "ranking",
-      "categoryName": "排行推薦",
-      "title": "【絶望しか感じない】伝説の鬼畜レイプAVを紹介させてくれ【極悪リスト】｜おすすめ神作＆人気シリーズまとめ",
-      "summary": "マニアックAV総合まとめへ FANZAで「レイプ」という単語でAVを検索して絶望した経験はないだろうか？ レイプ作品が見たいのに、どうやって探していいかわからない FANZAで「レイプ」で検索をかけると 「 […]",
-      "url": "https://zetsubou.jp/rape/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/rape-eye.webp",
-      "publishedAt": "2026-05-01",
-      "codes": []
-    },
-    {
-      "id": "zetsubou_94",
-      "sourceId": "zetsubou",
-      "sourceName": "絕望巨乳榜",
-      "categoryId": "ranking",
-      "categoryName": "排行推薦",
-      "title": "【2026年最新】ギャルAV女優おすすめランキング50選！黒ギャル・白ギャル・金髪まで完全網羅",
-      "summary": "ランキング記事総合へ 黒ギャル・白ギャル・VRギャル・伝説ギャル ──すべての“最強ギャルAV女優”がここに集結 ギャルはセクシーさの象徴 派手な見た目、人懐っこい話し方 男性目線で見た場合 […]",
-      "url": "https://zetsubou.jp/gal/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/gal-eye.webp",
-      "publishedAt": "2026-05-01",
-      "codes": []
-    },
-    {
-      "id": "zetsubou_87",
-      "sourceId": "zetsubou",
-      "sourceName": "絕望巨乳榜",
-      "categoryId": "ranking",
-      "categoryName": "排行推薦",
-      "title": "【可愛さの暴力】可愛いAV女優おすすめ人気ランキング！顔面最強のかわいい美人・神スタイル30選",
-      "summary": "TOP10へ 魂の20人 ランキング記事総合へ 約100万人の読まれたかわいい人気AV女優ランキング2026を元に、女優さんたち最新の活躍実績と独自の基準で評価し、2027年版おすすめランキングを作成した […]",
-      "url": "https://zetsubou.jp/actress-ranking/",
-      "coverUrl": "https://zetsubou.jp/wp-content/uploads/actress-ranking-2026-eye.jpg",
-      "publishedAt": "2026-05-01",
+      "title": "胸奴必備！現役 AV 美巨乳女優精選 （持續更新中）",
+      "summary": "作爲一個看片中人，你是屬於臉派，尻派，還是歐派呢？雖然在常説自己是不折不扣的尻派，但一對漂亮，讓人看了很有胃口的美巨乳在下依然是不會拒絕欣賞的。如果你也是巨乳星人，就不要錯過這篇不定期更新的美巨乳女優精選啦！",
+      "url": "https://mygreatjav.com/jav-best-big-tits/",
+      "coverUrl": "https://mygreatjav.com/wp-content/uploads/2022/11/MIDE669_4.jpg",
+      "publishedAt": "2027-01-02",
       "codes": []
     },
     {
@@ -1041,19 +989,6 @@
       "codes": []
     },
     {
-      "id": "mygreatjav_7044",
-      "sourceId": "mygreatjav",
-      "sourceName": "MyGreatJAV",
-      "categoryId": "ranking",
-      "categoryName": "排行推薦",
-      "title": "胸奴必備！現役 AV 美巨乳女優精選 （持續更新中）",
-      "summary": "作爲一個看片中人，你是屬於臉派，尻派，還是歐派呢？雖然在常説自己是不折不扣的尻派，但一對漂亮，讓人看了很有胃口的美巨乳在下依然是不會拒絕欣賞的。如果你也是巨乳星人，就不要錯過這篇不定期更新的美巨乳女優精選啦！",
-      "url": "https://mygreatjav.com/jav-best-big-tits/",
-      "coverUrl": "https://mygreatjav.com/wp-content/uploads/2022/11/MIDE669_4.jpg",
-      "publishedAt": "2026-11-02",
-      "codes": []
-    },
-    {
       "id": "mygreatjav_27192",
       "sourceId": "mygreatjav",
       "sourceName": "MyGreatJAV",
@@ -1097,7 +1032,7 @@
       ]
     },
     {
-      "id": "avleague_221282992",
+      "id": "avleague_2041849649",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
@@ -1110,301 +1045,301 @@
       "codes": []
     },
     {
-      "id": "avleague_3568947953",
+      "id": "avleague_3113189224",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "白石茉莉奈",
-      "summary": "1 458  2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452  2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/4721.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/4721/3cfdddd0d97b4fcd60f1e5be/4721-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_2071654556",
+      "id": "avleague_2908760326",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "松下紗栄子",
-      "summary": "1 458 白石茉莉奈 2 387  3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452 白石茉莉奈 2 382  3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/8054.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/8054/6ed5f16683293d2c07ec20d6/8054-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_8935432662",
+      "id": "avleague_4492678584",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "有岡みう",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372  4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371  4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 1",
       "url": "https://www.av-league.com/zh-hant/actress/33512.html",
       "coverUrl": "https://www.av-league.com/image/act/33512/33512-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_8108224354",
+      "id": "avleague_9739810163",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "宝田もなみ",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359  5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356  5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/5413.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/5413/9736968f3e309be3ac482af4/5413-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_4078236147",
+      "id": "avleague_7372387222",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "JULIA",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346  6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346  6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/4891.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/4891/c74279b8d4a43b0aa67c90d7/4891-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_1890089456",
+      "id": "avleague_5366146569",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "本真ゆり",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322  7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322  7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 1",
       "url": "https://www.av-league.com/zh-hant/actress/7846.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/7846/d7887bf03dabb5e09d5ea112/7846-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_623103141",
+      "id": "avleague_3551420796",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "松本菜奈実",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268  8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270  8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/8149.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/8149/7631cf0b9cc9ca72f90f0411/8149-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_4251445041",
+      "id": "avleague_6727314769",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "斉藤みゆ",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246  9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242  9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 1",
       "url": "https://www.av-league.com/zh-hant/actress/3815.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/3815/6d19795b77f976ba80a89ddc/3815-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_2190280841",
+      "id": "avleague_376616963",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "河北麻衣",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236  10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236  10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 1",
       "url": "https://www.av-league.com/zh-hant/actress/2718.html",
       "coverUrl": "https://www.av-league.com/image/act/2718/2718-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_7669785984",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "原花音",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228  11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 ",
-      "url": "https://www.av-league.com/zh-hant/actress/32404.html",
-      "coverUrl": "https://www.av-league.com/image/act/32404/32404-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_7255882692",
+      "id": "avleague_9888742984",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "菅野さゆき",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227  12 220 上羽絢 13 207 彩奈リナ 14 202 白雪美月 15",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227  11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 15",
       "url": "https://www.av-league.com/zh-hant/actress/2850.html",
       "coverUrl": "https://www.av-league.com/image/act/2850/2850-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_5140674657",
+      "id": "avleague_3412531642",
+      "sourceId": "avleague",
+      "sourceName": "AV-League",
+      "categoryId": "pedia",
+      "categoryName": "百科圖鑑",
+      "title": "原花音",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225  12 219 上羽絢 13 209 彩奈リナ 14 203 白雪美月 ",
+      "url": "https://www.av-league.com/zh-hant/actress/32404.html",
+      "coverUrl": "https://www.av-league.com/image/act/32404/32404-s.webp",
+      "publishedAt": "",
+      "codes": []
+    },
+    {
+      "id": "avleague_4880002951",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "上羽絢",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220  13 207 彩奈リナ 14 202 白雪美月 ",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219  13 209 彩奈リナ 14 203 白雪美月 ",
       "url": "https://www.av-league.com/zh-hant/actress/34875.html",
       "coverUrl": "https://www.av-league.com/image/act/34875/34875-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_8945363349",
+      "id": "avleague_3172681348",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "彩奈リナ",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207  14 202 白雪美月 1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209  14 203 白雪美月 1",
       "url": "https://www.av-league.com/zh-hant/actress/936.html",
       "coverUrl": "https://www.av-league.com/image/act/936/936-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_3366999024",
+      "id": "avleague_120339507",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "白雪美月",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202  1",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203  1",
       "url": "https://www.av-league.com/zh-hant/actress/37057.html",
       "coverUrl": "https://www.av-league.com/image/act/37057/37057-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_9081273833",
+      "id": "avleague_3411903246",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "尾崎みのり",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/38328.html",
       "coverUrl": "https://www.av-league.com/image/act/38328/38328-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_7325533257",
+      "id": "avleague_1710782317",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "黒木れいな",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/35112.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/35112/20040712b7d6634213b9304b/35112-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_4954232735",
+      "id": "avleague_1123927050",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "篠崎みお",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/4565.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/4565/0c84db21317049a94d11805f/4565-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_3395264020",
+      "id": "avleague_8303875014",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "Hitomi",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/7106.html",
       "coverUrl": "https://www.av-league.com/image/act/7106/7106-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_2249910249",
+      "id": "avleague_1933144955",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "結城蘭",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/9552.html",
       "coverUrl": "https://www.av-league.com/image/act/9552/9552-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_7476514976",
+      "id": "avleague_7857974106",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "浜崎真緒",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/6866.html",
       "coverUrl": "https://www.av-league.com/image/act_quality/6866/6e63d56ce8bdcdd8de83db38/6866-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_91841220",
+      "id": "avleague_6283448577",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "木村愛心",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/38266.html",
       "coverUrl": "https://www.av-league.com/image/act/38266/38266-s.webp",
       "publishedAt": "",
       "codes": []
     },
     {
-      "id": "avleague_756459463",
-      "sourceId": "avleague",
-      "sourceName": "AV-League",
-      "categoryId": "pedia",
-      "categoryName": "百科圖鑑",
-      "title": "倉多まお",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
-      "url": "https://www.av-league.com/zh-hant/actress/3299.html",
-      "coverUrl": "https://www.av-league.com/image/act_quality/3299/b7aa2f01f36b5cd8828265af/3299-s.webp",
-      "publishedAt": "",
-      "codes": []
-    },
-    {
-      "id": "avleague_8428204075",
+      "id": "avleague_8153610290",
       "sourceId": "avleague",
       "sourceName": "AV-League",
       "categoryId": "pedia",
       "categoryName": "百科圖鑑",
       "title": "枢木みかん",
-      "summary": "1 458 白石茉莉奈 2 387 松下紗栄子 3 372 有岡みう 4 359 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 268 松本菜奈実 8 246 斉藤みゆ 9 236 河北麻衣 10 228 原花音 11 227 菅野さゆき 12 220 上羽絢 13 207 彩奈リナ 14 202 白雪",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
       "url": "https://www.av-league.com/zh-hant/actress/3367.html",
       "coverUrl": "https://www.av-league.com/image/act/3367/3367-s.webp",
+      "publishedAt": "",
+      "codes": []
+    },
+    {
+      "id": "avleague_9827730879",
+      "sourceId": "avleague",
+      "sourceName": "AV-League",
+      "categoryId": "pedia",
+      "categoryName": "百科圖鑑",
+      "title": "羽咲みはる",
+      "summary": "1 452 白石茉莉奈 2 382 松下紗栄子 3 371 有岡みう 4 356 宝田もなみ 5 346 JULIA 6 322 本真ゆり 7 270 松本菜奈実 8 242 斉藤みゆ 9 236 河北麻衣 10 227 菅野さゆき 11 225 原花音 12 219 上羽絢 13 209 彩奈リナ 14 203 白雪",
+      "url": "https://www.av-league.com/zh-hant/actress/1682.html",
+      "coverUrl": "https://www.av-league.com/image/act/1682/1682-s.webp",
       "publishedAt": "",
       "codes": []
     },
@@ -1634,7 +1569,7 @@
       ]
     },
     {
-      "id": "panpan_8636409974",
+      "id": "panpan_1459064005",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1647,7 +1582,7 @@
       "codes": []
     },
     {
-      "id": "panpan_4484176307",
+      "id": "panpan_1622584597",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1660,7 +1595,7 @@
       "codes": []
     },
     {
-      "id": "panpan_3737070344",
+      "id": "panpan_7865931325",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1673,7 +1608,7 @@
       "codes": []
     },
     {
-      "id": "panpan_3016079152",
+      "id": "panpan_9814407125",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1686,7 +1621,7 @@
       "codes": []
     },
     {
-      "id": "panpan_5897117044",
+      "id": "panpan_9042208318",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1699,7 +1634,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8382096973",
+      "id": "panpan_562509077",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1712,7 +1647,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1633201447",
+      "id": "panpan_4595978039",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1725,7 +1660,7 @@
       "codes": []
     },
     {
-      "id": "panpan_2716777400",
+      "id": "panpan_2310036317",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1738,7 +1673,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8501217204",
+      "id": "panpan_3496857778",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1751,7 +1686,7 @@
       "codes": []
     },
     {
-      "id": "panpan_5175902029",
+      "id": "panpan_9556895931",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1764,7 +1699,7 @@
       "codes": []
     },
     {
-      "id": "panpan_6815112804",
+      "id": "panpan_3176625076",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1777,7 +1712,7 @@
       "codes": []
     },
     {
-      "id": "panpan_857519571",
+      "id": "panpan_9793059067",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1790,7 +1725,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8521993298",
+      "id": "panpan_3976416744",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1803,7 +1738,7 @@
       "codes": []
     },
     {
-      "id": "panpan_5066545321",
+      "id": "panpan_2207379928",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1816,7 +1751,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1317282571",
+      "id": "panpan_5800069966",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1829,7 +1764,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8409439932",
+      "id": "panpan_1448823561",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1842,7 +1777,7 @@
       "codes": []
     },
     {
-      "id": "panpan_8179795254",
+      "id": "panpan_1434452540",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1855,7 +1790,7 @@
       "codes": []
     },
     {
-      "id": "panpan_1296422149",
+      "id": "panpan_9881063857",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1868,7 +1803,7 @@
       "codes": []
     },
     {
-      "id": "panpan_3930538772",
+      "id": "panpan_3359415079",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
@@ -1881,7 +1816,7 @@
       "codes": []
     },
     {
-      "id": "panpan_6012909504",
+      "id": "panpan_8599952941",
       "sourceId": "panpan",
       "sourceName": "Pan-Pan八卦",
       "categoryId": "gossip",
