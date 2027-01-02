@@ -21,7 +21,7 @@ data class CatalogHubData(
 )
 
 object CatalogHubFetcher {
-    const val REMOTE_RANKINGS_URL = "https://cancer-c.github.io/CatalogApp/rankings.json"
+    val REMOTE_RANKINGS_URL = "${com.example.avcatalog.BuildConfig.DATA_BASE_URL}/rankings.json"
     private const val PREFS_NAME = "rankings_cache_prefs"
     private const val KEY_RAW_JSON = "rankings_json"
     private const val AV_LEAGUE_TOP_URL = "https://www.av-league.com/zh-hant/actress-list/ctag/10_all_default_1.html"

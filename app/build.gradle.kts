@@ -18,6 +18,9 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+        val dataBaseUrl = project.findProperty("DATA_BASE_URL")?.toString()?.trimEnd('/')
+            ?: "https://cancer-c.github.io/CatalogApp"
+        buildConfigField("String", "DATA_BASE_URL", "\"$dataBaseUrl\"")
     }
 
     packaging {
@@ -26,8 +29,21 @@ android {
         }
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

@@ -503,6 +503,9 @@ object TelegramManager {
             ?.takeIf { it.isNotBlank() }
             ?: caption.lineSequence().firstOrNull()?.take(48)
             ?: "Video_${msg.id}"
+        val thumbFile = v.thumbnail?.file
+        val localPathStr = f.local?.path.orEmpty()
+        val cached = localPathStr.isNotBlank() && File(localPathStr).let { it.exists() && it.length() > 128 * 1024 }
         return TgVideoItem(
             id = "${msg.chatId}_${msg.id}",
             chatId = msg.chatId,
@@ -514,10 +517,33 @@ object TelegramManager {
             durationSec = v.duration,
             sizeBytes = f.expectedSize.takeIf { it > 0L } ?: f.size,
             mimeType = v.mimeType.orEmpty().ifBlank { "video/mp4" },
-            localPath = f.local?.path.orEmpty(),
+            localPath = localPathStr,
             downloadedBytes = f.local?.downloadedPrefixSize ?: f.local?.downloadedSize ?: 0L,
-            isProtected = isProtected
+            isProtected = isProtected,
+            thumbFileId = thumbFile?.id ?: 0,
+            thumbLocalPath = thumbFile?.local?.path.orEmpty(),
+            isCached = cached
         )
+    }
+
+    fun downloadThumbnail(fileId: Int, onReady: (String) -> Unit) {
+        if (fileId <= 0) return
+        val c = client ?: return
+        val listener: (TdApi.File) -> Unit = { file ->
+            val p = file.local?.path.orEmpty()
+            if (file.local?.isDownloadingCompleted == true && p.isNotBlank() && File(p).exists()) {
+                fileProgressListeners.remove(fileId)
+                onReady(p)
+            }
+        }
+        fileProgressListeners[fileId] = listener
+        c.send(TdApi.DownloadFile(fileId, 8, 0L, 0L, false)) { res ->
+            if (res is TdApi.File) {
+                listener(res)
+            } else if (res is TdApi.Error) {
+                fileProgressListeners.remove(fileId)
+            }
+        }
     }
 
     fun searchVideos(query: String, chatIdFilter: Long? = null) {

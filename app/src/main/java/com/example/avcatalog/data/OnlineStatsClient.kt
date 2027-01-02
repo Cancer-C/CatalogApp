@@ -22,7 +22,7 @@ data class SearchTemplateConfig(
         val DEFAULT_MIRRORS = listOf(
             "https://av.xuchen520.vip/search/{query}",
             "https://plain-shadow-1cd0.bican1314.workers.dev/search?q={query}",
-            "https://cancer-c.github.io/CatalogApp/stats.json"
+            "${com.example.avcatalog.BuildConfig.DATA_BASE_URL}/stats.json"
         )
     }
 }
@@ -49,7 +49,7 @@ class OnlineSearchClient(private val context: Context) {
     private val primaryOrigin = SearchTemplateConfig.CUSTOM_DOMAIN_ORIGIN
     private val backupEndpoints = listOf(
         "https://plain-shadow-1cd0.bican1314.workers.dev/search?q=",
-        "https://cancer-c.github.io/CatalogApp/stats.json"
+        "${com.example.avcatalog.BuildConfig.DATA_BASE_URL}/stats.json"
     )
 
     fun loadTemplate(): SearchTemplateConfig {

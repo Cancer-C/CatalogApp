@@ -901,9 +901,15 @@ fun LocalVideoPlayerDialog(
     var interactionTick by remember { mutableIntStateOf(0) }
     var activePanel by remember { mutableStateOf(PanelType.NONE) }
 
-    // Playback options
-    var resizeOption by remember { mutableStateOf(ResizeOption.FIT) }
-    var speed by remember { mutableFloatStateOf(1.0f) }
+    // Playback options (restored from last used preferences)
+    var resizeOption by remember {
+        val savedName = com.example.avcatalog.data.PlayerGesturePrefs.loadLastResizeMode(context)
+        mutableStateOf(ResizeOption.entries.firstOrNull { it.name == savedName } ?: ResizeOption.FIT)
+    }
+    var speed by remember {
+        mutableFloatStateOf(com.example.avcatalog.data.PlayerGesturePrefs.loadLastSpeed(context))
+    }
+    var isTempBoost by remember { mutableStateOf(false) }
     var isMirrored by remember { mutableStateOf(false) }
     var filterBrightness by remember { mutableFloatStateOf(0f) }   // -0.4 .. +0.4
     var filterContrast by remember { mutableFloatStateOf(1f) }     // 0.6 .. 1.8
@@ -997,8 +1003,16 @@ fun LocalVideoPlayerDialog(
         player.play()
     }
 
-    LaunchedEffect(speed) {
-        player.playbackParameters = PlaybackParameters(speed)
+    LaunchedEffect(speed, isTempBoost) {
+        val effective = if (isTempBoost) 2.0f else speed
+        player.playbackParameters = PlaybackParameters(effective)
+        if (!isTempBoost) {
+            com.example.avcatalog.data.PlayerGesturePrefs.saveLastSpeed(context, speed)
+        }
+    }
+
+    LaunchedEffect(resizeOption) {
+        com.example.avcatalog.data.PlayerGesturePrefs.saveLastResizeMode(context, resizeOption.name)
     }
 
     LaunchedEffect(isFullscreen) {
@@ -1199,6 +1213,17 @@ fun LocalVideoPlayerDialog(
                                     if (showControls) interactionTick++
                                 }
                             },
+                            onLongPress = {
+                                if (!isLocked && activePanel == PanelType.NONE) {
+                                    isTempBoost = true
+                                }
+                            },
+                            onPress = {
+                                tryAwaitRelease()
+                                if (isTempBoost) {
+                                    isTempBoost = false
+                                }
+                            },
                             onDoubleTap = { offset ->
                                 if (isLocked) return@detectTapGestures
                                 val cfg = com.example.avcatalog.data.PlayerGesturePrefs.load(context)
@@ -1280,6 +1305,24 @@ fun LocalVideoPlayerDialog(
                         )
                     }
             )
+
+            AnimatedVisibility(
+                visible = isTempBoost,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xBB000000))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("2.0x", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
 
             // Minimal icon-only double-tap feedback (NO Chinese text!)
             AnimatedVisibility(

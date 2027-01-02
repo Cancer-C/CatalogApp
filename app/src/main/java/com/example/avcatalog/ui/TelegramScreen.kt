@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -352,6 +353,23 @@ private fun TgVideoRow(
     item: TgVideoItem,
     onPlay: () -> Unit
 ) {
+    var thumbPath by remember(item.id) { mutableStateOf(item.thumbLocalPath) }
+    val thumbBitmap = remember(thumbPath) {
+        if (thumbPath.isNotBlank() && File(thumbPath).exists()) {
+            runCatching { android.graphics.BitmapFactory.decodeFile(thumbPath) }.getOrNull()
+        } else null
+    }
+
+    LaunchedEffect(item.id, item.thumbFileId) {
+        if (thumbPath.isBlank() || !File(thumbPath).exists()) {
+            if (item.thumbFileId > 0) {
+                TelegramManager.downloadThumbnail(item.thumbFileId) { p ->
+                    thumbPath = p
+                }
+            }
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -369,12 +387,33 @@ private fun TgVideoRow(
                 .background(Color(0xFF334155)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (item.isProtected) Icons.Default.Lock else Icons.Default.PlayArrow,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(28.dp)
-            )
+            if (thumbBitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = thumbBitmap.asImageBitmap(),
+                    contentDescription = item.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.isProtected) Icons.Default.Lock else Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            if (item.isCached) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF2E7D32))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text("已緩存", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             val dur = formatTgDuration(item.durationSec)
             if (dur.isNotBlank()) {
                 Box(

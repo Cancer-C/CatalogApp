@@ -70,7 +70,7 @@ data class NewsFeedResult(
 
 object AvNewsFetcher {
 
-    const val REMOTE_NEWS_JSON_URL = "https://cancer-c.github.io/CatalogApp/news.json"
+    val REMOTE_NEWS_JSON_URL = "${com.example.avcatalog.BuildConfig.DATA_BASE_URL}/news.json"
 
     val CATEGORIES: List<NewsCategorySpec> = listOf(
         NewsCategorySpec("news", "業界情報"),

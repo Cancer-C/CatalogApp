@@ -83,6 +83,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         dao = resolveCatalogDao(AppDatabase.getInstance(this))
 
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(this)
+                .memoryCache {
+                    coil.memory.MemoryCache.Builder(this)
+                        .maxSizePercent(0.15)
+                        .build()
+                }
+                .diskCache {
+                    coil.disk.DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(150L * 1024L * 1024L)
+                        .build()
+                }
+                .crossfade(true)
+                .build()
+        )
+
         setContent {
             MaterialTheme {
                 val scope = rememberCoroutineScope()
@@ -91,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 val codes by dao.observeCodes().collectAsState(initial = emptyList())
                 var showFetchDialog by rememberSaveable { mutableStateOf(false) }
                 var statsUrl by rememberSaveable {
-                    mutableStateOf("https://cancer-c.github.io/CatalogApp/stats.json")
+                    mutableStateOf("${BuildConfig.DATA_BASE_URL}/stats.json")
                 }
                 var lastSyncedAt by rememberSaveable { mutableStateOf("") }
                 var statusMessage by rememberSaveable { mutableStateOf("") }

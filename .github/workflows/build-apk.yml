@@ -37,31 +37,40 @@ jobs:
             chmod +x ./gradlew
           fi
 
-      - name: Build Debug APK
+      - name: Build Release APK (R8 shrunk)
+        env:
+          DATA_BASE_URL: ${{ vars.DATA_BASE_URL }}
         run: |
           WORKDIR="."
           if [ ! -f "./gradlew" ] && [ -f "CatalogApp/gradlew" ]; then
             WORKDIR="CatalogApp"
           fi
 
+          EXTRA_PROP=""
+          if [ -n "$DATA_BASE_URL" ]; then
+            EXTRA_PROP="-PDATA_BASE_URL=$DATA_BASE_URL"
+          fi
+
           if [ -f "$WORKDIR/gradlew" ]; then
             chmod +x "$WORKDIR/gradlew"
             (
               cd "$WORKDIR"
-              ./gradlew assembleDebug \
+              ./gradlew assembleRelease \
                 -PVERSION_CODE=${{ github.run_number }} \
-                -PVERSION_NAME="1.0.${{ github.run_number }}"
+                -PVERSION_NAME="1.0.${{ github.run_number }}" \
+                $EXTRA_PROP
             )
           else
-            gradle assembleDebug \
+            gradle assembleRelease \
               -PVERSION_CODE=${{ github.run_number }} \
-              -PVERSION_NAME="1.0.${{ github.run_number }}"
+              -PVERSION_NAME="1.0.${{ github.run_number }}" \
+              $EXTRA_PROP
           fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-run-${{ github.run_number }}
+          name: app-release-run-${{ github.run_number }}
           path: |
-            app/build/outputs/apk/debug/*.apk
-            CatalogApp/app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+            CatalogApp/app/build/outputs/apk/release/*.apk

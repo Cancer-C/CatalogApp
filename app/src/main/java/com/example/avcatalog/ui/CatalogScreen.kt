@@ -350,7 +350,10 @@ fun CatalogScreen(
                     TopSearchHeader(
                         query = searchText,
                         isSearching = isSearching,
-                        onQueryChange = { searchText = it },
+                        onQueryChange = {
+                            if (it != searchText && !isSearching) onDismissSearchStatus()
+                            searchText = it
+                        },
                         onTriggerSearch = {
                             if (searchText.isNotBlank()) {
                                 selectedTab = 0

@@ -31,4 +31,28 @@ object PlayerGesturePrefs {
             .putBoolean(KEY_PAUSE_DOUBLE_TAP, config.pauseOnDoubleTap)
             .apply()
     }
+
+    fun loadLastSpeed(context: Context): Float {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getFloat("last_speed", 1.0f).coerceIn(0.5f, 3.0f)
+    }
+
+    fun saveLastSpeed(context: Context, speed: Float) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat("last_speed", speed.coerceIn(0.5f, 3.0f))
+            .apply()
+    }
+
+    fun loadLastResizeMode(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString("last_resize_mode", "FIT").orEmpty().ifBlank { "FIT" }
+    }
+
+    fun saveLastResizeMode(context: Context, modeName: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("last_resize_mode", modeName)
+            .apply()
+    }
 }
