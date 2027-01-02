@@ -342,11 +342,17 @@ object ShortVideoFetcher {
         val d18CatJob = async(Dispatchers.IO) { fetchDouyin18Path(catPath, page) }
         val redgifsJob = async(Dispatchers.IO) { fetchRedGifsPage(page) }
         val xgroovyJob = async(Dispatchers.IO) { fetchXGroovyPage(page) }
+        val xvShortJob = async(Dispatchers.IO) { fetchXVideosShortPage(page) }
+        val xnxxShortJob = async(Dispatchers.IO) { fetchXnxxShortPage(page) }
+        val sexShortJob = async(Dispatchers.IO) { fetchSexComShortsPage(page) }
 
         val batches = listOf(
             d18SelectedJob.await(),
+            xvShortJob.await(),
             redgifsJob.await(),
+            xnxxShortJob.await(),
             xgroovyJob.await(),
+            sexShortJob.await(),
             d18CatJob.await(),
             d18HomeJob.await()
         )
@@ -637,6 +643,118 @@ object ShortVideoFetcher {
                 category = category,
                 sourceName = "douyin18"
             )
+        }
+        return out.values.toList()
+    }
+
+    private suspend fun fetchXVideosShortPage(page: Int): List<ShortVideoItem> = coroutineScope {
+        val queries = listOf(
+            "https://www.xvideos.com/tags/vertical/${page.coerceAtLeast(1)}",
+            "https://www.xvideos.com/?k=${java.net.URLEncoder.encode("国产 短视频", "UTF-8")}&p=${(page - 1).coerceAtLeast(0)}",
+            "https://www.xvideos.com/?k=korean+bj&p=${(page - 1).coerceAtLeast(0)}",
+            "https://www.xvideos.com/tags/tiktok/${page.coerceAtLeast(1)}",
+            "https://www.xvideos.com/?k=japanese+short&p=${(page - 1).coerceAtLeast(0)}"
+        )
+        val url = queries[(page - 1).coerceAtLeast(0) % queries.size]
+        val html = httpGet(url).getOrDefault("")
+        if (html.isBlank()) return@coroutineScope emptyList()
+
+        val linkRegex = Regex("<p\\s+class=\"title\"><a\\s+href=\"(/video[^\"\\s]+)\"\\s+title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        val candidates = linkRegex.findAll(html).map { it.groupValues[1] to it.groupValues[2] }.distinctBy { it.first }.take(6).toList()
+        candidates.map { (href, rawTitle) ->
+            async(Dispatchers.IO) {
+                resolveHtml5PlayerStream(
+                    pageUrl = "https://www.xvideos.com$href",
+                    fallbackTitle = rawTitle,
+                    sourceName = "xvideos",
+                    idPrefix = "xv_s_"
+                )
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun fetchXnxxShortPage(page: Int): List<ShortVideoItem> = coroutineScope {
+        val queries = listOf(
+            "vertical",
+            "国产 自拍",
+            "korean bj",
+            "japanese"
+        )
+        val q = queries[(page - 1).coerceAtLeast(0) % queries.size]
+        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+        val p = (page - 1).coerceAtLeast(0)
+        val url = if (p <= 0) "https://www.xnxx.com/search/$enc" else "https://www.xnxx.com/search/$enc/$p"
+        val html = httpGet(url).getOrDefault("")
+        if (html.isBlank()) return@coroutineScope emptyList()
+
+        val linkRegex = Regex("<p><a\\s+href=\"(/video-[^\"]+)\"\\s+title=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        val candidates = linkRegex.findAll(html).map { it.groupValues[1] to it.groupValues[2] }.distinctBy { it.first }.take(6).toList()
+        candidates.map { (href, rawTitle) ->
+            async(Dispatchers.IO) {
+                resolveHtml5PlayerStream(
+                    pageUrl = "https://www.xnxx.com$href",
+                    fallbackTitle = rawTitle,
+                    sourceName = "xnxx",
+                    idPrefix = "xn_s_"
+                )
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private fun resolveHtml5PlayerStream(
+        pageUrl: String,
+        fallbackTitle: String,
+        sourceName: String,
+        idPrefix: String
+    ): ShortVideoItem? {
+        val html = httpGet(pageUrl).getOrDefault("")
+        if (html.isBlank()) return null
+        val hls = Regex("setVideoHLS\\(['\"]([^'\"]+)['\"]\\)").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val mp4High = Regex("setVideoUrlHigh\\(['\"]([^'\"]+)['\"]\\)").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val mp4Low = Regex("setVideoUrlLow\\(['\"]([^'\"]+)['\"]\\)").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val primary = hls.ifBlank { mp4High }.ifBlank { mp4Low }
+        if (primary.isBlank()) return null
+        val backup = if (primary == hls) mp4High.ifBlank { mp4Low } else ""
+        val thumb = Regex("setThumbUrl169\\(['\"]([^'\"]+)['\"]\\)").find(html)?.groupValues?.get(1)?.trim()
+            ?: Regex("setThumbUrl\\(['\"]([^'\"]+)['\"]\\)").find(html)?.groupValues?.get(1)?.trim()
+            ?: ""
+        val title = fallbackTitle
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .trim()
+            .ifBlank { "精選短視頻" }
+        val category = classifyCategory(title, emptyList())
+        val id = "$idPrefix${(pageUrl.hashCode() and 0x7FFFFFFF)}"
+        return ShortVideoItem(
+            id = id,
+            title = title,
+            streamUrl = primary,
+            backupStreamUrl = backup,
+            coverUrl = thumb,
+            category = category,
+            sourceName = sourceName
+        )
+    }
+
+    private fun fetchSexComShortsPage(page: Int): List<ShortVideoItem> {
+        val url = if (page <= 1) "https://www.sex.com/en/shorts" else "https://www.sex.com/en/shorts?page=$page"
+        val html = httpGet(url).getOrDefault("")
+        if (html.isBlank()) return emptyList()
+        val mp4Regex = Regex("https?://videos\\d*\\.sex\\.com/(\\d+)/[^'\"\\s<>]+\\.mp4", RegexOption.IGNORE_CASE)
+        val out = linkedMapOf<String, ShortVideoItem>()
+        for (m in mp4Regex.findAll(html)) {
+            val stream = m.value.trim()
+            val vid = m.groupValues[1]
+            if (out.containsKey(vid)) continue
+            out[vid] = ShortVideoItem(
+                id = "sex_$vid",
+                title = "豎屏精選 #$vid",
+                streamUrl = stream,
+                category = "歐美",
+                sourceName = "sex.com"
+            )
+            if (out.size >= 12) break
         }
         return out.values.toList()
     }

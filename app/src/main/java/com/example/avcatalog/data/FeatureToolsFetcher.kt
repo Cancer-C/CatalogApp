@@ -608,6 +608,7 @@ object FeatureToolsFetcher {
             "javmix" in host -> "JavMix"
             "javmost" in host -> "JavMost"
             "rou.video" in host -> "RouVideo"
+            "avbebe" in host -> "AvBebe"
             "madou.club" in host -> "MadouClub"
             "91porny" in host -> "91Porny"
             "avtop10" in host -> "AvTop10"
@@ -619,6 +620,8 @@ object FeatureToolsFetcher {
             "xhamster" in host -> "xHamster"
             "tnaflix" in host -> "TNAFlix"
             "drtuber" in host -> "DrTuber"
+            "youporn" in host -> "YouPorn"
+            "pornone" in host -> "PornOne"
             "pornhub" in host -> "Pornhub"
             "eporner" in host -> "Eporner"
             "redtube" in host -> "RedTube"
@@ -1018,6 +1021,57 @@ object FeatureToolsFetcher {
                         }
                     if (m != null) {
                         52 to OnlineWatchSource("DrTuber", "可播放", "https://www.drtuber.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 16. AvBebe (Chinese Domestic / 探花 / 華語AV / JAV)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://avbebe.com/?s=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(https://avbebe\\.com/archives/\\d+)\"[^>]*>.*?alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        67 to OnlineWatchSource("AvBebe", "華語線路", m.groupValues[1], WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 17. YouPorn (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://www.youporn.com/search/?query=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(/watch/\\d+/[^\"]+)\"[^>]*>.*?alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        51 to OnlineWatchSource("YouPorn", "可播放", "https://www.youporn.com${m.groupValues[1]}", WatchSourceStatus.AVAILABLE)
+                    } else null
+                } else null
+            }
+
+            // 18. PornOne (Multi-region)
+            jobs += async(Dispatchers.IO) {
+                val searchUrl = "https://pornone.com/search?q=$encoded"
+                val (sc, body) = fetchUrlBody(searchUrl, cookieProvider)
+                if (sc in 200..299) {
+                    val m = Regex("href=\"(https://pornone\\.com/[^\"/]+/[^\"/]+/\\d+/)\"[^>]*>.*?alt=\"([^\"]+)\"", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                        .findAll(body)
+                        .firstOrNull { match ->
+                            val t = match.groupValues[2].lowercase()
+                            codeLow in t || noDash in t.replace("-", "") || (query.length >= 2 && query.lowercase() in t)
+                        }
+                    if (m != null) {
+                        50 to OnlineWatchSource("PornOne", "可播放", m.groupValues[1], WatchSourceStatus.AVAILABLE)
                     } else null
                 } else null
             }
