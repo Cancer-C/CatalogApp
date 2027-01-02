@@ -2411,7 +2411,7 @@ private fun SearchResultsPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(codes, key = { "${it.id}_${it.code}" }) { item ->
+                items(codes, key = { it.code }) { item ->
                     MovieTwoColCard(
                         item = item,
                         rankNumber = null,
