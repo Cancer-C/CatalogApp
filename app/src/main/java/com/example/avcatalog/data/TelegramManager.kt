@@ -15,6 +15,7 @@ enum class TgAuthStage {
     CONNECTING,
     WAIT_PHONE,
     WAIT_CODE,
+    WAIT_QR,
     WAIT_PASSWORD,
     READY,
     CLOSED,
@@ -50,6 +51,7 @@ data class TgVideoItem(
 data class TgUiState(
     val stage: TgAuthStage = TgAuthStage.NOT_CONFIGURED,
     val statusText: String = "",
+    val qrLoginLink: String = "",
     val accountLabel: String = "",
     val channels: List<TgChannelInfo> = emptyList(),
     val selectedChatIds: Set<Long> = emptySet(),
@@ -242,20 +244,41 @@ object TelegramManager {
                 )
             }
             is TdApi.AuthorizationStateWaitCode -> {
+                val phone = authState.codeInfo?.phoneNumber.orEmpty()
+                val channelHint = when (authState.codeInfo?.type) {
+                    is TdApi.AuthenticationCodeTypeTelegramMessage ->
+                        "驗證碼已發送到你官方 Telegram 內的「Telegram」系統訊息（非手機短信）${if (phone.isNotBlank()) " [$phone]" else ""}"
+                    is TdApi.AuthenticationCodeTypeSms ->
+                        "驗證碼已透過手機短信發送至 ${phone.ifBlank { "你的手機" }}"
+                    is TdApi.AuthenticationCodeTypeCall, is TdApi.AuthenticationCodeTypeFlashCall, is TdApi.AuthenticationCodeTypeMissedCall ->
+                        "驗證碼已透過語音/來電發送至 ${phone.ifBlank { "你的手機" }}"
+                    else ->
+                        "驗證碼已發送（請查看官方 Telegram 應用內訊息或手機短信）"
+                }
                 _state.value = _state.value.copy(
                     stage = TgAuthStage.WAIT_CODE,
-                    statusText = "驗證碼已發送至你的 Telegram 應用"
+                    qrLoginLink = "",
+                    statusText = channelHint
+                )
+            }
+            is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
+                _state.value = _state.value.copy(
+                    stage = TgAuthStage.WAIT_QR,
+                    qrLoginLink = authState.link.orEmpty(),
+                    statusText = "點擊下方按鈕跳轉官方 Telegram 一鍵確認登入（免收驗證碼）"
                 )
             }
             is TdApi.AuthorizationStateWaitPassword -> {
                 _state.value = _state.value.copy(
                     stage = TgAuthStage.WAIT_PASSWORD,
+                    qrLoginLink = "",
                     statusText = "請輸入兩步驗證密碼"
                 )
             }
             is TdApi.AuthorizationStateReady -> {
                 _state.value = _state.value.copy(
                     stage = TgAuthStage.READY,
+                    qrLoginLink = "",
                     statusText = "已連接"
                 )
                 fetchMe()
@@ -265,6 +288,7 @@ object TelegramManager {
                 client = null
                 _state.value = _state.value.copy(
                     stage = TgAuthStage.CLOSED,
+                    qrLoginLink = "",
                     statusText = "會話已關閉"
                 )
             }
@@ -281,6 +305,44 @@ object TelegramManager {
                 _state.value = _state.value.copy(statusText = "發送失敗：${result.message}")
             }
         }
+    }
+
+    fun resendCode() {
+        _state.value = _state.value.copy(statusText = "正在請求重新發送驗證碼（嘗試短信/備用通道）...")
+        client?.send(TdApi.ResendAuthenticationCode()) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "重發失敗：${result.message}（建議改用下方免驗證碼一鍵授權）")
+            }
+        }
+    }
+
+    fun requestQrLogin() {
+        _state.value = _state.value.copy(statusText = "正在生成官方 Telegram 一鍵授權連結...")
+        val req = TdApi.RequestQrCodeAuthentication().apply {
+            otherUserIds = longArrayOf()
+        }
+        client?.send(req) { result ->
+            if (result is TdApi.Error) {
+                _state.value = _state.value.copy(statusText = "授權連結生成失敗：${result.message}")
+            }
+        }
+    }
+
+    fun resetAuth(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        _state.value = _state.value.copy(
+            stage = TgAuthStage.CONNECTING,
+            qrLoginLink = "",
+            statusText = "正在重置登入狀態..."
+        )
+        val cur = client
+        client = null
+        if (cur != null) {
+            runCatching { cur.send(TdApi.Close()) { } }
+        }
+        runCatching { File(tdlibBaseDir(app), "db").deleteRecursively() }
+        startClient(app)
     }
 
     fun sendCode(code: String) {

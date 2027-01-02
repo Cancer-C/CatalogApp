@@ -584,9 +584,22 @@ private fun TelegramSettingsPage(
                         ) {
                             Text("發送驗證碼", fontSize = 14.sp)
                         }
+                        OutlinedButton(
+                            onClick = { TelegramManager.requestQrLogin() },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("免驗證碼：一鍵跳轉官方 Telegram 授權登入", fontSize = 13.sp, color = TgBlue)
+                        }
                     }
 
                     if (state.stage == TgAuthStage.WAIT_CODE) {
+                        Text(
+                            text = "提示：若你手機/電腦已登入官方 Telegram，驗證碼會發在官方 App 內的「Telegram」系統聊天裡（不是手機短信）。若收不到，可點下方重發或改用免驗證碼一鍵授權。",
+                            fontSize = 12.sp,
+                            color = TgTextSecondary,
+                            lineHeight = 17.sp
+                        )
                         OutlinedTextField(
                             value = codeText,
                             onValueChange = { codeText = it },
@@ -602,6 +615,56 @@ private fun TelegramSettingsPage(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Text("登入並連接", fontSize = 14.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { TelegramManager.resendCode() },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("重發 / 轉短信", fontSize = 12.sp, color = TgBlue)
+                            }
+                            OutlinedButton(
+                                onClick = { TelegramManager.resetAuth(context) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("換號 / 免驗證碼", fontSize = 12.sp, color = TgTextSecondary)
+                            }
+                        }
+                    }
+
+                    if (state.stage == TgAuthStage.WAIT_QR) {
+                        Button(
+                            onClick = {
+                                val link = state.qrLoginLink
+                                if (link.isNotBlank()) {
+                                    runCatching {
+                                        val intent = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(link)
+                                        ).apply {
+                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("一鍵打開官方 Telegram 確認登入", fontSize = 14.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { TelegramManager.resetAuth(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("返回手機號驗證碼登入", fontSize = 13.sp, color = TgTextSecondary)
                         }
                     }
 
