@@ -1,5 +1,6 @@
 package com.example.avcatalog.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,11 +64,16 @@ import com.example.avcatalog.data.ActressEntity
 import com.example.avcatalog.data.ActressNameResolver
 import com.example.avcatalog.data.CatalogHubFetcher
 import com.example.avcatalog.data.DirectoryEntry
+import com.example.avcatalog.data.DomesticCatalogFetcher
 import com.example.avcatalog.data.JavBusFetcher
 import com.example.avcatalog.data.MoviePreviewGallery
 import com.example.avcatalog.data.MoviePreviewImage
 import com.example.avcatalog.data.NewsArticle
 import com.example.avcatalog.data.SearchTemplateConfig
+import com.example.avcatalog.data.ShortFeedSocialStore
+import com.example.avcatalog.data.ShortVideoFetcher
+import com.example.avcatalog.data.ShortVideoItem
+import com.example.avcatalog.data.UserCollectionStore
 import com.example.avcatalog.data.VideoCodeEntity
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
@@ -103,7 +109,8 @@ private data class DetailItem(
     val subtitle: String,
     val imageUrl: String,
     val pageUrl: String,
-    val copyText: String
+    val copyText: String,
+    val entity: VideoCodeEntity
 )
 
 private data class AdvancedFilterState(
@@ -168,24 +175,39 @@ fun CatalogScreen(
     var selectedNewsCategoryId by rememberSaveable { mutableStateOf("all") }
     var selectedNewsSourceId by rememberSaveable { mutableStateOf("all") }
 
-    val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "歐美", "FC2")
+    val scope = rememberCoroutineScope()
+
+    val rankDomains = listOf("TOP250", "看熱播", "有碼", "無碼", "FC2")
     val rankPeriods = listOf("日榜", "周榜", "月榜", "演員月榜")
     var rankDomain by rememberSaveable { mutableStateOf("有碼") }
     var rankPeriod by rememberSaveable { mutableStateOf("日榜") }
 
-    val categoryDomains = listOf("有碼", "無碼", "歐美", "FC2", "動漫")
-    val categoryGenreChips = listOf("全部", "字幕", "巨乳", "人妻", "素人", "制服", "VR", "中出")
-    var categoryDomain by rememberSaveable { mutableStateOf("有碼") }
-    var categoryGenreChip by rememberSaveable { mutableStateOf("全部") }
+    val domesticDomains = DomesticCatalogFetcher.DOMAINS
+    val domesticPeriods = DomesticCatalogFetcher.PERIODS
+    var domesticDomain by rememberSaveable { mutableStateOf("精選") }
+    var domesticPeriod by rememberSaveable { mutableStateOf("日榜") }
+    val domesticBoardsByKey = remember { mutableStateMapOf<String, List<VideoCodeEntity>>() }
+    var domesticSearchResults by remember { mutableStateOf<List<VideoCodeEntity>>(emptyList()) }
+    var isLoadingDomestic by remember { mutableStateOf(false) }
+    var isSearchingDomestic by remember { mutableStateOf(false) }
+    var domesticStatusNote by remember { mutableStateOf("") }
+
     var showAdvancedSheet by remember { mutableStateOf(false) }
     var advFilter by remember { mutableStateOf(AdvancedFilterState()) }
 
-    val actorDomains = listOf("推薦", "有碼(女)", "無碼", "歐美(女)", "FC2")
-    var actorDomain by rememberSaveable { mutableStateOf("推薦") }
-
     val autoAttemptedKeys = remember { mutableStateMapOf<String, Boolean>() }
 
-    val favorites = remember { mutableStateListOf<String>() }
+    var followedActresses by remember { mutableStateOf(UserCollectionStore.getFollowedActresses(context)) }
+    var favoriteVideos by remember { mutableStateOf(UserCollectionStore.getFavoriteVideos(context)) }
+    var favoriteShortVideos by remember {
+        mutableStateOf(
+            ShortVideoFetcher.loadCached(context).filter {
+                it.id in ShortFeedSocialStore.getFavorites(context)
+            }
+        )
+    }
+    var directPlayVideo by remember { mutableStateOf<LocalVideoItem?>(null) }
+
     val watchHistory = remember { mutableStateListOf<String>() }
     var mineNotice by remember { mutableStateOf("") }
     var detailItem by remember { mutableStateOf<DetailItem?>(null) }
@@ -198,6 +220,7 @@ fun CatalogScreen(
     var showTelegramScreen by remember { mutableStateOf(false) }
     var activeResultMode by remember { mutableStateOf<String?>(null) }
     var activeResultActorSite by remember { mutableStateOf("") }
+    var activeActorEntity by remember { mutableStateOf<ActressEntity?>(null) }
     var magnetDialogTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var magnetDialogInitialTab by remember { mutableIntStateOf(0) }
     var imageRecognitionMode by remember { mutableStateOf<String?>(null) }
@@ -206,9 +229,7 @@ fun CatalogScreen(
     val queryMatcher = remember(searchText, aliasVersion) {
         nameResolver.buildLocalMatcher(searchText)
     }
-    val effectiveNewsQuery = remember(newsQuery, searchText) {
-        newsQuery.ifBlank { searchText }
-    }
+    val effectiveNewsQuery = newsQuery
     val newsQueryMatcher = remember(effectiveNewsQuery, aliasVersion) {
         nameResolver.buildLocalMatcher(effectiveNewsQuery)
     }
@@ -293,40 +314,64 @@ fun CatalogScreen(
         CatalogHubFetcher.mergeActressLists(actresses, hubActresses)
     }
 
-    val filteredActresses = remember(mergedActresses, searchText, aliasVersion, actorDomain) {
-        val list = mergedActresses.filter { item ->
-            if (item.tags.contains("男優") || item.tags.contains("有碼(男)")) return@filter false
-            val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
-            val domOk = when (actorDomain) {
-                "推薦" -> !item.tags.contains("FC2賣家")
-                "有碼(女)" -> item.tags.contains("有碼(女)") ||
-                    (!item.tags.contains("無碼") && !item.tags.contains("歐美") && !item.tags.contains("FC2"))
-                "無碼" -> item.tags.contains("無碼")
-                "歐美(女)" -> item.tags.contains("歐美")
-                "FC2" -> item.tags.contains("FC2")
-                else -> true
+    val refreshDomesticBoard: (String, String) -> Unit = { dom, per ->
+        scope.launch {
+            isLoadingDomestic = true
+            domesticStatusNote = "正在載入國產 $dom · $per..."
+            val fetched = DomesticCatalogFetcher.fetchBoard(dom, per)
+            if (fetched.isNotEmpty()) {
+                domesticBoardsByKey["$dom|$per"] = fetched
+                domesticStatusNote = ""
+            } else {
+                domesticStatusNote = "暫未獲取到更多國產資源"
             }
-            qOk && domOk
-        }
-        if (actorDomain == "推薦") {
-            list.sortedByDescending {
-                (if (it.tags.contains("推薦")) 2 else 0) + (if (it.avatarUrl.isNotBlank()) 1 else 0)
-            }
-        } else {
-            list
+            isLoadingDomestic = false
         }
     }
 
+    val runDomesticSearch: (String) -> Unit = { rawQ ->
+        val q = rawQ.trim()
+        if (q.isNotBlank()) {
+            scope.launch {
+                isSearchingDomestic = true
+                domesticSearchResults = DomesticCatalogFetcher.searchDomestic(q)
+                isSearchingDomestic = false
+            }
+        }
+    }
+
+    val isJapanKoreaVideo: (VideoCodeEntity) -> Boolean = { item ->
+        val cat = item.category
+        val src = item.sourceSite.lowercase()
+        !src.startsWith("domestic") &&
+            !cat.contains("國產") &&
+            !cat.contains("国产") &&
+            !cat.contains("歐美") &&
+            !cat.contains("欧美")
+    }
+
     val searchResultCodes = remember(
-        codes, allDiscoveryPool, searchText, aliasVersion, activeResultMode, favorites.size
+        codes, allDiscoveryPool, domesticBoardsByKey.size, domesticSearchResults,
+        searchText, aliasVersion, activeResultMode
     ) {
         when (activeResultMode) {
-            "我的收藏" -> {
-                val favSet = favorites.toSet()
-                allDiscoveryPool.filter { it.code in favSet }
+            "國產搜索", "國產演員" -> {
+                val merged = linkedMapOf<String, VideoCodeEntity>()
+                domesticSearchResults.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                domesticBoardsByKey.values.flatten().filter { item ->
+                    queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+                }.forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                merged.values.toList()
             }
-            "我的關注" -> {
-                allDiscoveryPool.take(150)
+            "日韓搜索", "日韓演員" -> {
+                val merged = linkedMapOf<String, VideoCodeEntity>()
+                codes.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                allDiscoveryPool.filter(isJapanKoreaVideo).forEach { merged.putIfAbsent(it.code.uppercase(), it) }
+                merged.values.filter { item ->
+                    queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
+                }.sortedByDescending { item ->
+                    JavBusFetcher.extractReleaseDate(item.title)
+                }
             }
             else -> {
                 val merged = linkedMapOf<String, VideoCodeEntity>()
@@ -343,27 +388,45 @@ fun CatalogScreen(
 
     val openActorMovies: (ActressEntity) -> Unit = { actor ->
         val cleanName = JavBusFetcher.cleanActressName(actor.name)
-        val actorMatcher = nameResolver.buildLocalMatcher(cleanName)
-        val localCount = codes.count { c ->
-            actorMatcher(arrayOf(c.code, c.actressName, c.title, c.category))
-        }
+        activeActorEntity = actor.copy(name = cleanName)
         searchText = cleanName
-        activeResultActorSite = actor.sourceSite
-        activeResultMode = "演員作品"
-        if (localCount < 8) {
-            onSearchActor(cleanName, actor.sourceSite)
+        if (actor.sourceSite == "domestic" || actor.tags.contains("國產")) {
+            activeResultActorSite = "domestic"
+            activeResultMode = "國產演員"
+            domesticSearchResults = emptyList()
+            runDomesticSearch(cleanName)
+        } else {
+            val actorMatcher = nameResolver.buildLocalMatcher(cleanName)
+            val localCount = codes.count { c ->
+                isJapanKoreaVideo(c) && actorMatcher(arrayOf(c.code, c.actressName, c.title, c.category))
+            }
+            activeResultActorSite = actor.sourceSite
+            activeResultMode = "日韓演員"
+            if (localCount < 8) {
+                onSearchActor(cleanName, actor.sourceSite)
+            }
         }
     }
 
     val closeResultsView: () -> Unit = {
         activeResultMode = null
         activeResultActorSite = ""
+        activeActorEntity = null
         searchText = ""
         if (!isSearching) onDismissSearchStatus()
     }
 
     if (activeResultMode != null) {
         BackHandler(onBack = closeResultsView)
+    }
+
+    directPlayVideo?.let { video ->
+        LocalVideoPlayerDialog(
+            queue = listOf(video),
+            initialIndex = 0,
+            onDismiss = { directPlayVideo = null }
+        )
+        return
     }
 
     if (showLocalVideoDialog) {
@@ -380,34 +443,48 @@ fun CatalogScreen(
         return
     }
 
+    val isDomesticResult = activeResultMode == "國產搜索" || activeResultMode == "國產演員"
+    val isCollectionResult = activeResultMode == "我的關注" || activeResultMode == "我的收藏"
+
     Scaffold(
         containerColor = JdbBg,
         topBar = {
-            if (activeResultMode != null) {
+            if (isCollectionResult) {
+                // Collection panels render their own clean header with Back button
+            } else if (activeResultMode != null) {
+                val activeBusy = if (isDomesticResult) isSearchingDomestic else isSearching
                 Column(modifier = Modifier.background(JdbBg)) {
                     TopSearchHeader(
                         query = searchText,
-                        isSearching = isSearching,
+                        isSearching = activeBusy,
+                        placeholder = if (isDomesticResult) "搜索國產影片、麻豆、網紅..." else "搜索日韓番號、女優名...",
                         onQueryChange = {
                             if (it != searchText && !isSearching) onDismissSearchStatus()
                             searchText = it
                         },
                         onTriggerSearch = {
                             if (searchText.isNotBlank()) {
-                                activeResultMode = "搜索結果"
-                                activeResultActorSite = ""
-                                onQuickSearch(searchText)
+                                if (isDomesticResult) {
+                                    activeResultMode = "國產搜索"
+                                    activeActorEntity = null
+                                    runDomesticSearch(searchText)
+                                } else {
+                                    activeResultMode = "日韓搜索"
+                                    activeActorEntity = null
+                                    activeResultActorSite = ""
+                                    onQuickSearch(searchText)
+                                }
                             }
                         }
                     )
-                    if (isSearching) {
+                    if (activeBusy) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().height(2.dp),
                             color = JdbBlue,
                             trackColor = JdbBlueSoft
                         )
                     }
-                    if (searchStatus.isNotBlank()) {
+                    if (!isDomesticResult && searchStatus.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -440,7 +517,7 @@ fun CatalogScreen(
             } else if (selectedTab == 0) {
                 // Pure full-screen Douyin short video feed
             } else if (selectedTab == 2) {
-                // 資訊 tab uses its own dedicated news search bar inside NewsFeedPanel
+                // 資訊 tab uses its own dedicated news search bar inside NewsFeedPanel (news-only)
                 Column(modifier = Modifier.background(JdbBg).statusBarsPadding()) {
                     Row(
                         modifier = Modifier
@@ -452,33 +529,43 @@ fun CatalogScreen(
                         Text("資訊", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = JdbTextPrimary)
                     }
                 }
-            } else if (selectedTab != 4) {
+            } else if (selectedTab == 1 || selectedTab == 3) {
+                val isDomesticTab = selectedTab == 3
+                val tabSearching = if (isDomesticTab) isSearchingDomestic else isSearching
                 Column(modifier = Modifier.background(JdbBg)) {
                     TopSearchHeader(
                         query = searchText,
-                        isSearching = isSearching,
+                        isSearching = tabSearching,
+                        placeholder = if (isDomesticTab) "搜索國產影片、麻豆、網紅..." else "搜索日韓番號、女優名...",
                         onQueryChange = {
                             if (it != searchText && !isSearching) onDismissSearchStatus()
                             searchText = it
                         },
                         onTriggerSearch = {
                             if (searchText.isNotBlank()) {
-                                activeResultMode = "搜索結果"
-                                activeResultActorSite = ""
-                                onQuickSearch(searchText)
-                            } else {
+                                activeActorEntity = null
+                                if (isDomesticTab) {
+                                    activeResultMode = "國產搜索"
+                                    activeResultActorSite = "domestic"
+                                    runDomesticSearch(searchText)
+                                } else {
+                                    activeResultMode = "日韓搜索"
+                                    activeResultActorSite = ""
+                                    onQuickSearch(searchText)
+                                }
+                            } else if (!isDomesticTab) {
                                 onOpenFetch()
                             }
                         }
                     )
-                    if (isSearching) {
+                    if (tabSearching) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().height(2.dp),
                             color = JdbBlue,
                             trackColor = JdbBlueSoft
                         )
                     }
-                    if (searchStatus.isNotBlank()) {
+                    if (!isDomesticTab && searchStatus.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -531,9 +618,9 @@ fun CatalogScreen(
                     ) {
                         val navItems = listOf(
                             Triple(0, "首頁", Icons.Default.Home),
-                            Triple(1, "排行榜", Icons.Default.EmojiEvents),
+                            Triple(1, "日韓", Icons.Default.EmojiEvents),
                             Triple(2, "資訊", Icons.Default.Article),
-                            Triple(3, "演員", Icons.Default.Person),
+                            Triple(3, "國產", Icons.Default.Movie),
                             Triple(4, "我的", Icons.Outlined.PersonOutline)
                         )
                         navItems.forEach { (idx, label, icon) ->
@@ -547,6 +634,7 @@ fun CatalogScreen(
                                         if (activeResultMode != null || searchText.isNotBlank()) {
                                             activeResultMode = null
                                             activeResultActorSite = ""
+                                            activeActorEntity = null
                                             searchText = ""
                                             if (!isSearching) onDismissSearchStatus()
                                         }
@@ -570,17 +658,73 @@ fun CatalogScreen(
                 .background(JdbBg)
                 .padding(padding)
         ) {
-            if (activeResultMode != null) {
+            if (activeResultMode == "我的關注") {
+                FollowedActressesPanel(
+                    actresses = followedActresses,
+                    onBack = closeResultsView,
+                    onActorClick = { actor -> openActorMovies(actor) },
+                    onUnfollow = { actor ->
+                        UserCollectionStore.toggleFollowActress(context, actor)
+                        followedActresses = UserCollectionStore.getFollowedActresses(context)
+                    }
+                )
+            } else if (activeResultMode == "我的收藏") {
+                FavoriteCollectionPanel(
+                    favoriteVideos = favoriteVideos,
+                    favoriteShorts = favoriteShortVideos,
+                    onBack = closeResultsView,
+                    onVideoClick = { mv ->
+                        watchHistory.remove(mv.code)
+                        watchHistory.add(0, mv.code)
+                        detailItem = mv.toDetailItem()
+                    },
+                    onPlayShort = { sv ->
+                        directPlayVideo = LocalVideoItem(
+                            id = sv.id,
+                            title = sv.title.ifBlank { "收藏短視頻" },
+                            uri = Uri.parse(sv.streamUrl),
+                            durationMs = 0L,
+                            sizeBytes = 0L,
+                            modifiedMs = System.currentTimeMillis(),
+                            folderName = "收藏短視頻",
+                            isOfflineDownload = false
+                        )
+                    },
+                    onRemoveShortFav = { sv ->
+                        ShortFeedSocialStore.toggleFavorite(context, sv.id)
+                        favoriteShortVideos = ShortVideoFetcher.loadCached(context).filter {
+                            it.id in ShortFeedSocialStore.getFavorites(context)
+                        }
+                    }
+                )
+            } else if (activeResultMode != null) {
+                val actorTarget = activeActorEntity
+                val isFollowingTarget = actorTarget != null && followedActresses.any {
+                    JavBusFetcher.cleanActressName(it.name).equals(
+                        JavBusFetcher.cleanActressName(actorTarget.name),
+                        ignoreCase = true
+                    )
+                }
                 SearchResultsPanel(
                     modeTitle = activeResultMode.orEmpty(),
                     query = searchText,
                     codes = searchResultCodes,
-                    isSearching = isSearching,
+                    isSearching = if (isDomesticResult) isSearchingDomestic else isSearching,
+                    canFollowActor = actorTarget != null,
+                    isFollowingActor = isFollowingTarget,
+                    onToggleFollowActor = {
+                        actorTarget?.let { actor ->
+                            UserCollectionStore.toggleFollowActress(context, actor)
+                            followedActresses = UserCollectionStore.getFollowedActresses(context)
+                        }
+                    },
                     onBack = closeResultsView,
                     onFetchOnline = {
                         val q = searchText.trim()
                         if (q.isNotBlank()) {
-                            if (activeResultMode == "演員作品") {
+                            if (isDomesticResult) {
+                                runDomesticSearch(q)
+                            } else if (activeResultMode == "日韓演員") {
                                 onSearchActor(q, activeResultActorSite)
                             } else {
                                 onQuickSearch(q)
@@ -602,7 +746,7 @@ fun CatalogScreen(
                         .ifEmpty { rankingsByKey["$rankDomain|日榜"].orEmpty() }
                         .ifEmpty { categoryCodesByKey[rankDomain].orEmpty() }
                     val boardCodes = remember(rawBoard, filteredCodes, searchText, aliasVersion, advFilter) {
-                        val source = if (rawBoard.isNotEmpty()) rawBoard else filteredCodes
+                        val source = (if (rawBoard.isNotEmpty()) rawBoard else filteredCodes).filter(isJapanKoreaVideo)
                         source.filter { item ->
                             val qOk = queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
                             val actorOk = advActorMatcher == null || advActorMatcher(arrayOf(item.actressName, item.title))
@@ -614,11 +758,10 @@ fun CatalogScreen(
                     }
                     val rankedActresses = remember(mergedActresses, rankDomain, searchText, aliasVersion) {
                         mergedActresses.filter { item ->
-                            if (item.tags.contains("男優") || item.tags.contains("有碼(男)")) return@filter false
+                            if (item.tags.contains("男優") || item.tags.contains("有碼(男)") || item.tags.contains("歐美")) return@filter false
                             val qOk = queryMatcher(arrayOf(item.name, item.tags, item.notes))
                             val domOk = when (rankDomain) {
                                 "無碼" -> item.tags.contains("無碼")
-                                "歐美" -> item.tags.contains("歐美")
                                 "FC2" -> item.tags.contains("FC2")
                                 else -> !item.tags.contains("FC2賣家")
                             }
@@ -690,51 +833,78 @@ fun CatalogScreen(
                         onRefresh = onRefreshNews,
                         onArticleClick = { readerArticle = it },
                         onSearchKeyword = { kw ->
-                            searchText = kw
-                            activeResultActorSite = ""
-                            activeResultMode = "搜索結果"
-                            onQuickSearch(kw)
+                            newsQuery = kw
+                            onSearchNewsOnline(kw)
                         }
                     )
                 }
 
                 3 -> {
-                    LaunchedEffect(selectedTab, actorDomain, filteredActresses.size) {
-                        val attemptKey = "actor_$actorDomain"
-                        if (!isLoadingHub && filteredActresses.isEmpty() && searchText.isBlank() && autoAttemptedKeys[attemptKey] != true) {
-                            autoAttemptedKeys[attemptKey] = true
-                            onRefreshActors(actorDomain)
+                    val domKey = "$domesticDomain|$domesticPeriod"
+                    val rawDomBoard = domesticBoardsByKey[domKey].orEmpty()
+                    val filteredDomCodes = remember(rawDomBoard, searchText, aliasVersion) {
+                        rawDomBoard.filter { item ->
+                            queryMatcher(arrayOf(item.code, item.actressName, item.title, item.category))
                         }
                     }
-                    ActorTabContent(
-                        domains = actorDomains,
-                        selectedDomain = actorDomain,
-                        onSelectDomain = { actorDomain = it },
-                        actresses = filteredActresses,
-                        isLoading = isLoadingHub,
-                        statusNote = hubStatusNote,
-                        onRefresh = { onRefreshActors(actorDomain) },
-                        onReset = {
-                            actorDomain = "推薦"
-                            searchText = ""
-                        },
+                    val domActresses = remember(domesticDomain, searchText, aliasVersion) {
+                        DomesticCatalogFetcher.CURATED_DOMESTIC_ACTRESSES.filter { actor ->
+                            val qOk = queryMatcher(arrayOf(actor.name, actor.tags, actor.notes))
+                            val domOk = when (domesticDomain) {
+                                "麻豆" -> actor.tags.contains("麻豆")
+                                "台灣" -> actor.tags.contains("台灣")
+                                "網紅" -> actor.tags.contains("網紅")
+                                else -> true
+                            }
+                            qOk && domOk
+                        }
+                    }
+                    LaunchedEffect(selectedTab, domesticDomain, domesticPeriod, rawDomBoard.size) {
+                        if (domesticPeriod != "演員月榜") {
+                            val attemptKey = "dom_$domKey"
+                            if (!isLoadingDomestic && rawDomBoard.isEmpty() && autoAttemptedKeys[attemptKey] != true) {
+                                autoAttemptedKeys[attemptKey] = true
+                                refreshDomesticBoard(domesticDomain, domesticPeriod)
+                            }
+                        }
+                    }
+                    RankTabContent(
+                        domains = domesticDomains,
+                        selectedDomain = domesticDomain,
+                        onSelectDomain = { domesticDomain = it },
+                        periods = domesticPeriods,
+                        selectedPeriod = domesticPeriod,
+                        onSelectPeriod = { domesticPeriod = it },
+                        updatedAt = "",
+                        statusNote = domesticStatusNote,
+                        isLoading = isLoadingDomestic,
+                        codes = filteredDomCodes,
+                        rankedActresses = domActresses,
+                        onRefresh = { refreshDomesticBoard(domesticDomain, domesticPeriod) },
+                        onOpenFilter = { showAdvancedSheet = true },
+                        onCardClick = { detailItem = it.toDetailItem() },
                         onActorClick = openActorMovies
                     )
                 }
 
                 else -> MineTabContent(
-                    actressesCount = actresses.size,
+                    actressesCount = followedActresses.size,
                     codesCount = codes.size,
-                    favoritesCount = favorites.size,
+                    favoritesCount = favoriteVideos.size + favoriteShortVideos.size,
                     historyCount = watchHistory.size,
                     mineNotice = mineNotice,
                     onItemAction = { label ->
                         mineNotice = when (label) {
                             "我的關注" -> {
+                                followedActresses = UserCollectionStore.getFollowedActresses(context)
                                 activeResultMode = "我的關注"
                                 ""
                             }
                             "我的收藏" -> {
+                                favoriteVideos = UserCollectionStore.getFavoriteVideos(context)
+                                favoriteShortVideos = ShortVideoFetcher.loadCached(context).filter {
+                                    it.id in ShortFeedSocialStore.getFavorites(context)
+                                }
                                 activeResultMode = "我的收藏"
                                 ""
                             }
@@ -780,15 +950,30 @@ fun CatalogScreen(
     }
 
     detailItem?.let { item ->
-        val isFav = item.code in favorites
+        val isFav = favoriteVideos.any { it.code.equals(item.code, ignoreCase = true) }
+        val cleanActress = remember(item.entity.actressName) {
+            JavBusFetcher.cleanActressName(item.entity.actressName)
+                .substringBefore("·")
+                .substringBefore(",")
+                .trim()
+        }
+        val canFollowFromDetail = cleanActress.isNotBlank() &&
+            cleanActress !in setOf("未知", "國產", "國產短片", "含磁鏈")
+        val isFollowingDetailActor = canFollowFromDetail && followedActresses.any {
+            JavBusFetcher.cleanActressName(it.name).equals(cleanActress, ignoreCase = true)
+        }
         var fetchedGallery by remember(item.code, item.pageUrl) {
             mutableStateOf(JavBusFetcher.getCachedPreviewGallery(item.code))
         }
         var isLoadingGallery by remember(item.code, item.pageUrl) {
-            mutableStateOf(fetchedGallery == null)
+            mutableStateOf(fetchedGallery == null && !item.entity.sourceSite.startsWith("domestic"))
         }
 
         LaunchedEffect(item.code, item.pageUrl) {
+            if (item.entity.sourceSite.startsWith("domestic")) {
+                isLoadingGallery = false
+                return@LaunchedEffect
+            }
             val cached = JavBusFetcher.getCachedPreviewGallery(item.code)
             if (cached != null) {
                 fetchedGallery = cached
@@ -858,25 +1043,71 @@ fun CatalogScreen(
                         isLoading = isLoadingGallery,
                         title = cleanTitle
                     )
-                    Text(item.subtitle, color = JdbTextSecondary, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = item.subtitle,
+                            color = JdbTextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (canFollowFromDetail) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isFollowingDetailActor) JdbSurface else JdbBlueSoft)
+                                    .clickable {
+                                        val matched = mergedActresses.firstOrNull {
+                                            JavBusFetcher.cleanActressName(it.name).equals(cleanActress, ignoreCase = true)
+                                        } ?: DomesticCatalogFetcher.CURATED_DOMESTIC_ACTRESSES.firstOrNull {
+                                            it.name.equals(cleanActress, ignoreCase = true)
+                                        } ?: ActressEntity(
+                                            name = cleanActress,
+                                            tags = item.entity.category,
+                                            notes = "",
+                                            avatarUrl = "",
+                                            sourceSite = item.entity.sourceSite
+                                        )
+                                        UserCollectionStore.toggleFollowActress(context, matched)
+                                        followedActresses = UserCollectionStore.getFollowedActresses(context)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (isFollowingDetailActor) "已關注" else "+ 關注",
+                                    color = if (isFollowingDetailActor) JdbTextSecondary else JdbBlue,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            onClick = {
-                                val targetCode = item.code
-                                val targetUrl = item.pageUrl
-                                detailItem = null
-                                magnetDialogInitialTab = 0
-                                magnetDialogTarget = targetCode to targetUrl
+                        if (!item.entity.sourceSite.startsWith("domestic")) {
+                            OutlinedButton(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                onClick = {
+                                    val targetCode = item.code
+                                    val targetUrl = item.pageUrl
+                                    detailItem = null
+                                    magnetDialogInitialTab = 0
+                                    magnetDialogTarget = targetCode to targetUrl
+                                }
+                            ) {
+                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("查磁力連結", fontSize = 12.sp)
                             }
-                        ) {
-                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("查磁力連結", fontSize = 12.sp)
                         }
                         if (item.pageUrl.isNotBlank()) {
                             Text(
@@ -894,7 +1125,8 @@ fun CatalogScreen(
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = {
-                        if (isFav) favorites.remove(item.code) else favorites.add(item.code)
+                        UserCollectionStore.toggleFavoriteVideo(context, item.entity)
+                        favoriteVideos = UserCollectionStore.getFavoriteVideos(context)
                     }) {
                         Text(if (isFav) "已收藏" else "收藏", color = JdbBlue)
                     }
@@ -907,9 +1139,26 @@ fun CatalogScreen(
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = JdbBlue, contentColor = Color.White),
                         onClick = {
-                            magnetDialogInitialTab = 1
-                            magnetDialogTarget = item.code to item.pageUrl
+                            val url = item.pageUrl
+                            val isDirectStream = item.entity.sourceSite == "domestic_direct" ||
+                                url.contains(".mp4", ignoreCase = true) ||
+                                url.contains(".m3u8", ignoreCase = true)
                             detailItem = null
+                            if (isDirectStream && url.startsWith("http")) {
+                                directPlayVideo = LocalVideoItem(
+                                    id = item.code,
+                                    title = cleanTitle.ifBlank { item.code },
+                                    uri = Uri.parse(url),
+                                    durationMs = 0L,
+                                    sizeBytes = 0L,
+                                    modifiedMs = System.currentTimeMillis(),
+                                    folderName = "在線播放",
+                                    isOfflineDownload = false
+                                )
+                            } else {
+                                magnetDialogInitialTab = 1
+                                magnetDialogTarget = item.code to url
+                            }
                         }
                     ) {
                         Text("在線觀看")
@@ -928,10 +1177,9 @@ fun CatalogScreen(
             onDismiss = { readerArticle = null },
             onSearchKeyword = { kw ->
                 readerArticle = null
-                searchText = kw
-                activeResultActorSite = ""
-                activeResultMode = "搜索結果"
-                onQuickSearch(kw)
+                newsQuery = kw
+                selectedTab = 2
+                onSearchNewsOnline(kw)
             }
         )
     }
@@ -1606,6 +1854,7 @@ private fun FullscreenImageGalleryDialog(
 private fun TopSearchHeader(
     query: String,
     isSearching: Boolean,
+    placeholder: String = "輸入中/英/日文演員名或番號，點檢索抓取",
     onQueryChange: (String) -> Unit,
     onTriggerSearch: () -> Unit
 ) {
@@ -1639,7 +1888,7 @@ private fun TopSearchHeader(
                     textStyle = LocalTextStyle.current.copy(color = JdbTextPrimary, fontSize = 14.sp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
-                            Text("輸入中/英/日文演員名或番號，點檢索抓取", color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(placeholder, color = JdbTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
                     }
@@ -2333,12 +2582,15 @@ private fun SearchResultsPanel(
     query: String,
     codes: List<VideoCodeEntity>,
     isSearching: Boolean,
+    canFollowActor: Boolean = false,
+    isFollowingActor: Boolean = false,
+    onToggleFollowActor: () -> Unit = {},
     onBack: () -> Unit,
     onFetchOnline: () -> Unit,
     onCardClick: (VideoCodeEntity) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().background(JdbBg)) {
-        // Header strip with Back button, title + count, and online fetch button
+        // Header strip with Back button, title + count, optional Follow Actor button, and online fetch button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2372,6 +2624,27 @@ private fun SearchResultsPanel(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (canFollowActor) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isFollowingActor) JdbBg else JdbBlue)
+                        .border(
+                            width = 0.6.dp,
+                            color = if (isFollowingActor) JdbBorder else JdbBlue,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable(onClick = onToggleFollowActor)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isFollowingActor) "已關注" else "+ 關注",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isFollowingActor) JdbTextSecondary else Color.White
+                    )
+                }
+            }
             if (query.isNotBlank()) {
                 Text(
                     text = if (isSearching) "檢索中..." else "在線檢索",
@@ -2424,6 +2697,302 @@ private fun SearchResultsPanel(
 }
 
 @Composable
+private fun FollowedActressesPanel(
+    actresses: List<ActressEntity>,
+    onBack: () -> Unit,
+    onActorClick: (ActressEntity) -> Unit,
+    onUnfollow: (ActressEntity) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(JdbBg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .background(JdbBg)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "返回",
+                    tint = JdbTextPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("返回", fontSize = 13.sp, color = JdbTextPrimary, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                text = "我的關注 (${actresses.size})",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = JdbTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+
+        if (actresses.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Visibility,
+                        contentDescription = null,
+                        tint = JdbTextSecondary,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text("暫無關注", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
+                    Text(
+                        text = "在日韓/國產點擊演員進入作品頁，或在影片詳情點擊「+ 關注」即可添加",
+                        fontSize = 12.sp,
+                        color = JdbTextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(actresses, key = { "followed_${it.name}" }) { actor ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ActorGridCard(
+                            actor = actor,
+                            rankNumber = null,
+                            onClick = { onActorClick(actor) }
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "取消關注",
+                            fontSize = 10.sp,
+                            color = JdbTextSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(JdbSurface)
+                                .clickable { onUnfollow(actor) }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteCollectionPanel(
+    favoriteVideos: List<VideoCodeEntity>,
+    favoriteShorts: List<ShortVideoItem>,
+    onBack: () -> Unit,
+    onVideoClick: (VideoCodeEntity) -> Unit,
+    onPlayShort: (ShortVideoItem) -> Unit,
+    onRemoveShortFav: (ShortVideoItem) -> Unit
+) {
+    var activeTab by remember { mutableIntStateOf(if (favoriteVideos.isEmpty() && favoriteShorts.isNotEmpty()) 1 else 0) }
+
+    Column(modifier = Modifier.fillMaxSize().background(JdbBg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .background(JdbBg)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "返回",
+                    tint = JdbTextPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("返回", fontSize = 13.sp, color = JdbTextPrimary, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                text = "我的收藏 (${favoriteVideos.size + favoriteShorts.size})",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = JdbTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                0 to "收藏影片 (${favoriteVideos.size})",
+                1 to "收藏短視頻 (${favoriteShorts.size})"
+            ).forEach { (idx, label) ->
+                val selected = activeTab == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) JdbBlueSoft else JdbSurface)
+                        .clickable { activeTab = idx }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) JdbBlue else JdbTextSecondary
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+
+        if (activeTab == 0) {
+            if (favoriteVideos.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = JdbTextSecondary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text("暫無收藏影片", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
+                        Text(
+                            text = "在日韓或國產影片詳情點擊「收藏」即可保存到這裡",
+                            fontSize = 12.sp,
+                            color = JdbTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(favoriteVideos, key = { "fav_${it.code}" }) { item ->
+                        MovieTwoColCard(
+                            item = item,
+                            rankNumber = null,
+                            onClick = { onVideoClick(item) }
+                        )
+                    }
+                }
+            }
+        } else {
+            if (favoriteShorts.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.BookmarkBorder,
+                            contentDescription = null,
+                            tint = JdbTextSecondary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text("暫無收藏短視頻", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
+                        Text(
+                            text = "在首頁刷短視頻時點擊右側「收藏」圖標即可保存到這裡",
+                            fontSize = 12.sp,
+                            color = JdbTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(favoriteShorts, key = { "fav_sv_${it.id}" }) { sv ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(JdbSurface)
+                                .clickable { onPlayShort(sv) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF1F2329)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = sv.title.ifBlank { "收藏短視頻" },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = JdbTextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = listOf(sv.category, sv.durationText, sv.sourceName).filter { it.isNotBlank() }.joinToString(" · "),
+                                    fontSize = 11.sp,
+                                    color = JdbTextSecondary
+                                )
+                            }
+                            Text(
+                                text = "移除",
+                                fontSize = 11.sp,
+                                color = JdbTextSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(JdbBg)
+                                    .clickable { onRemoveShortFav(sv) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MineTabContent(
     actressesCount: Int,
     codesCount: Int,
@@ -2451,6 +3020,11 @@ private fun MineTabContent(
         }
 
         items(menuItems) { (label, icon) ->
+            val badgeCount = when (label) {
+                "我的關注" -> actressesCount
+                "我的收藏" -> favoritesCount
+                else -> 0
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().background(JdbBg).clickable { onItemAction(label) }.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2458,6 +3032,14 @@ private fun MineTabContent(
                 Icon(icon, contentDescription = label, tint = JdbTextSecondary, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(label, modifier = Modifier.weight(1f), fontSize = 14.sp, color = JdbTextPrimary)
+                if (badgeCount > 0) {
+                    Text(
+                        text = "$badgeCount",
+                        fontSize = 12.sp,
+                        color = JdbTextSecondary,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = JdbTextSecondary)
             }
             HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
@@ -2651,6 +3233,7 @@ private fun VideoCodeEntity.toDetailItem(): DetailItem {
         subtitle = "演員：${actressName.ifBlank { "未知" }}",
         imageUrl = coverUrl,
         pageUrl = detailUrl.ifBlank { sourceSite },
-        copyText = if (noDash != code) "$code|$noDash" else code
+        copyText = if (noDash != code) "$code|$noDash" else code,
+        entity = this
     )
 }
