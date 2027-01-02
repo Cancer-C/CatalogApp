@@ -130,16 +130,31 @@ private fun formatShortTime(ms: Long): String {
 }
 
 @Composable
-fun ShortVideoFeedScreen() {
+fun ShortVideoFeedScreen(
+    initialTargetVideo: ShortVideoItem? = null,
+    targetNonce: Int = 0
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var allVideos by remember {
-        mutableStateOf(ShortVideoFetcher.orderUnseenFirst(context, ShortVideoFetcher.loadCached(context)))
+        val cached = ShortVideoFetcher.orderUnseenFirst(context, ShortVideoFetcher.loadCached(context))
+        val initList = if (initialTargetVideo != null) {
+            listOf(initialTargetVideo) + cached.filterNot { it.id == initialTargetVideo.id }
+        } else {
+            cached
+        }
+        mutableStateOf(initList)
     }
     var nextPage by remember { mutableIntStateOf((2..9).random()) }
     var isLoading by remember { mutableStateOf(allVideos.isEmpty()) }
     var isLoadingMore by remember { mutableStateOf(false) }
+
+    LaunchedEffect(targetNonce, initialTargetVideo?.id) {
+        if (targetNonce > 0 && initialTargetVideo != null) {
+            allVideos = listOf(initialTargetVideo) + allVideos.filterNot { it.id == initialTargetVideo.id }
+        }
+    }
 
     var likedIds by remember { mutableStateOf(ShortFeedSocialStore.getLikes(context)) }
     var favoredIds by remember { mutableStateOf(ShortFeedSocialStore.getFavorites(context)) }
@@ -287,6 +302,12 @@ fun ShortVideoFeedScreen() {
             else -> {
                 val pagerState = rememberPagerState(pageCount = { displayVideos.size })
 
+                LaunchedEffect(targetNonce) {
+                    if (targetNonce > 0 && displayVideos.isNotEmpty()) {
+                        pagerState.scrollToPage(0)
+                    }
+                }
+
                 // Mark swiped videos as seen & auto-load more when near the end
                 LaunchedEffect(pagerState.currentPage, displayVideos.size) {
                     displayVideos.getOrNull(pagerState.currentPage)?.let { current ->
@@ -322,17 +343,28 @@ fun ShortVideoFeedScreen() {
                         onSetClearScreen = { isClearScreen = it },
                         onOpenMenu = { activeUrl -> menuTarget = item to activeUrl },
                         onToggleLike = {
-                            ShortFeedSocialStore.toggleLike(context, item.id)
+                            val nowLiked = ShortFeedSocialStore.toggleLike(context, item.id)
+                            if (nowLiked) {
+                                UserCollectionStore.saveLikedShort(context, item)
+                            } else {
+                                UserCollectionStore.removeLikedShort(context, item.id)
+                            }
                             likedIds = ShortFeedSocialStore.getLikes(context)
                         },
                         onDoubleTapLike = {
                             if (item.id !in likedIds) {
                                 ShortFeedSocialStore.toggleLike(context, item.id)
+                                UserCollectionStore.saveLikedShort(context, item)
                                 likedIds = ShortFeedSocialStore.getLikes(context)
                             }
                         },
                         onToggleFavorite = {
-                            ShortFeedSocialStore.toggleFavorite(context, item.id)
+                            val nowFav = ShortFeedSocialStore.toggleFavorite(context, item.id)
+                            if (nowFav) {
+                                UserCollectionStore.saveFavoriteShort(context, item)
+                            } else {
+                                UserCollectionStore.removeFavoriteShort(context, item.id)
+                            }
                             favoredIds = ShortFeedSocialStore.getFavorites(context)
                         },
                         onOpenComments = { commentTarget = item }

@@ -143,4 +143,108 @@ object UserCollectionStore {
         }
         prefs(context).edit().putString(KEY_FAVORITE_VIDEOS, arr.toString()).apply()
     }
+
+    // --- Liked / Followed Short Videos (我的關注·短視頻) & Favorite Short Videos (我的收藏·短視頻) ---
+
+    private const val KEY_LIKED_SHORTS = "liked_shorts_json"
+    private const val KEY_FAV_SHORTS = "fav_shorts_json"
+
+    fun getLikedShorts(context: Context): List<ShortVideoItem> {
+        val saved = readShortList(context, KEY_LIKED_SHORTS)
+        val likedIds = ShortFeedSocialStore.getLikes(context)
+        val merged = linkedMapOf<String, ShortVideoItem>()
+        saved.forEach { merged.putIfAbsent(it.id, it) }
+        if (likedIds.isNotEmpty()) {
+            ShortVideoFetcher.loadCached(context)
+                .filter { it.id in likedIds }
+                .forEach { merged.putIfAbsent(it.id, it) }
+        }
+        return merged.values.toList()
+    }
+
+    fun saveLikedShort(context: Context, item: ShortVideoItem) {
+        val cur = readShortList(context, KEY_LIKED_SHORTS).filterNot { it.id == item.id }.toMutableList()
+        cur.add(0, item)
+        writeShortList(context, KEY_LIKED_SHORTS, cur)
+    }
+
+    fun removeLikedShort(context: Context, videoId: String) {
+        val cur = readShortList(context, KEY_LIKED_SHORTS).filterNot { it.id == videoId }
+        writeShortList(context, KEY_LIKED_SHORTS, cur)
+    }
+
+    fun getFavoriteShorts(context: Context): List<ShortVideoItem> {
+        val saved = readShortList(context, KEY_FAV_SHORTS)
+        val favIds = ShortFeedSocialStore.getFavorites(context)
+        val merged = linkedMapOf<String, ShortVideoItem>()
+        saved.forEach { merged.putIfAbsent(it.id, it) }
+        if (favIds.isNotEmpty()) {
+            ShortVideoFetcher.loadCached(context)
+                .filter { it.id in favIds }
+                .forEach { merged.putIfAbsent(it.id, it) }
+        }
+        return merged.values.toList()
+    }
+
+    fun saveFavoriteShort(context: Context, item: ShortVideoItem) {
+        val cur = readShortList(context, KEY_FAV_SHORTS).filterNot { it.id == item.id }.toMutableList()
+        cur.add(0, item)
+        writeShortList(context, KEY_FAV_SHORTS, cur)
+    }
+
+    fun removeFavoriteShort(context: Context, videoId: String) {
+        val cur = readShortList(context, KEY_FAV_SHORTS).filterNot { it.id == videoId }
+        writeShortList(context, KEY_FAV_SHORTS, cur)
+    }
+
+    private fun readShortList(context: Context, key: String): List<ShortVideoItem> {
+        val raw = prefs(context).getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val stream = o.optString("streamUrl").trim()
+                    if (id.isBlank() || stream.isBlank()) continue
+                    add(
+                        ShortVideoItem(
+                            id = id,
+                            title = o.optString("title"),
+                            streamUrl = stream,
+                            backupStreamUrl = o.optString("backupStreamUrl"),
+                            coverUrl = o.optString("coverUrl"),
+                            durationText = o.optString("durationText"),
+                            likeText = o.optString("likeText", "0"),
+                            favoriteText = o.optString("favoriteText", "0"),
+                            commentText = o.optString("commentText", "0"),
+                            category = o.optString("category", "國產"),
+                            sourceName = o.optString("sourceName", "douyin18")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeShortList(context: Context, key: String, list: List<ShortVideoItem>) {
+        val arr = JSONArray()
+        list.take(300).forEach { v ->
+            arr.put(
+                JSONObject()
+                    .put("id", v.id)
+                    .put("title", v.title)
+                    .put("streamUrl", v.streamUrl)
+                    .put("backupStreamUrl", v.backupStreamUrl)
+                    .put("coverUrl", v.coverUrl)
+                    .put("durationText", v.durationText)
+                    .put("likeText", v.likeText)
+                    .put("favoriteText", v.favoriteText)
+                    .put("commentText", v.commentText)
+                    .put("category", v.category)
+                    .put("sourceName", v.sourceName)
+            )
+        }
+        prefs(context).edit().putString(key, arr.toString()).apply()
+    }
 }

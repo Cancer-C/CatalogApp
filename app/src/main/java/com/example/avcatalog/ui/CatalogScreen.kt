@@ -202,13 +202,14 @@ fun CatalogScreen(
 
     var followedActresses by remember { mutableStateOf(UserCollectionStore.getFollowedActresses(context)) }
     var favoriteVideos by remember { mutableStateOf(UserCollectionStore.getFavoriteVideos(context)) }
-    var favoriteShortVideos by remember {
-        mutableStateOf(
-            ShortVideoFetcher.loadCached(context).filter {
-                it.id in ShortFeedSocialStore.getFavorites(context)
-            }
-        )
+    var likedShortVideos by remember {
+        mutableStateOf(UserCollectionStore.getLikedShorts(context))
     }
+    var favoriteShortVideos by remember {
+        mutableStateOf(UserCollectionStore.getFavoriteShorts(context))
+    }
+    var focusShortVideo by remember { mutableStateOf<ShortVideoItem?>(null) }
+    var focusShortNonce by remember { mutableIntStateOf(0) }
     var directPlayVideo by remember { mutableStateOf<LocalVideoItem?>(null) }
 
     val watchHistory = remember { mutableStateListOf<String>() }
@@ -697,14 +698,27 @@ fun CatalogScreen(
                 .background(JdbBg)
                 .padding(padding)
         ) {
+            val openShortInHomeFeed: (ShortVideoItem) -> Unit = { sv ->
+                focusShortVideo = sv
+                focusShortNonce++
+                activeResultMode = null
+                selectedTab = 0
+            }
             if (activeResultMode == "我的關注") {
                 FollowedActressesPanel(
                     actresses = followedActresses,
+                    likedShorts = likedShortVideos,
                     onBack = closeResultsView,
                     onActorClick = { actor -> openActorMovies(actor) },
                     onUnfollow = { actor ->
                         UserCollectionStore.toggleFollowActress(context, actor)
                         followedActresses = UserCollectionStore.getFollowedActresses(context)
+                    },
+                    onPlayShort = openShortInHomeFeed,
+                    onRemoveShortLike = { sv ->
+                        ShortFeedSocialStore.toggleLike(context, sv.id)
+                        UserCollectionStore.removeLikedShort(context, sv.id)
+                        likedShortVideos = UserCollectionStore.getLikedShorts(context)
                     }
                 )
             } else if (activeResultMode == "我的收藏") {
@@ -717,23 +731,11 @@ fun CatalogScreen(
                         watchHistory.add(0, mv.code)
                         detailItem = mv.toDetailItem()
                     },
-                    onPlayShort = { sv ->
-                        directPlayVideo = LocalVideoItem(
-                            id = sv.id,
-                            title = sv.title.ifBlank { "收藏短視頻" },
-                            uri = Uri.parse(sv.streamUrl),
-                            durationMs = 0L,
-                            sizeBytes = 0L,
-                            modifiedMs = System.currentTimeMillis(),
-                            folderName = "收藏短視頻",
-                            isOfflineDownload = false
-                        )
-                    },
+                    onPlayShort = openShortInHomeFeed,
                     onRemoveShortFav = { sv ->
                         ShortFeedSocialStore.toggleFavorite(context, sv.id)
-                        favoriteShortVideos = ShortVideoFetcher.loadCached(context).filter {
-                            it.id in ShortFeedSocialStore.getFavorites(context)
-                        }
+                        UserCollectionStore.removeFavoriteShort(context, sv.id)
+                        favoriteShortVideos = UserCollectionStore.getFavoriteShorts(context)
                     }
                 )
             } else if (activeResultMode != null) {
@@ -777,7 +779,10 @@ fun CatalogScreen(
                     }
                 )
             } else when (selectedTab) {
-                0 -> ShortVideoFeedScreen()
+                0 -> ShortVideoFeedScreen(
+                    initialTargetVideo = focusShortVideo,
+                    targetNonce = focusShortNonce
+                )
 
                 1 -> {
                     val boardKey = "$rankDomain|$rankPeriod"
@@ -952,7 +957,7 @@ fun CatalogScreen(
                 }
 
                 else -> MineTabContent(
-                    actressesCount = followedActresses.size,
+                    actressesCount = followedActresses.size + likedShortVideos.size,
                     codesCount = codes.size,
                     favoritesCount = favoriteVideos.size + favoriteShortVideos.size,
                     historyCount = watchHistory.size,
@@ -961,14 +966,13 @@ fun CatalogScreen(
                         mineNotice = when (label) {
                             "我的關注" -> {
                                 followedActresses = UserCollectionStore.getFollowedActresses(context)
+                                likedShortVideos = UserCollectionStore.getLikedShorts(context)
                                 activeResultMode = "我的關注"
                                 ""
                             }
                             "我的收藏" -> {
                                 favoriteVideos = UserCollectionStore.getFavoriteVideos(context)
-                                favoriteShortVideos = ShortVideoFetcher.loadCached(context).filter {
-                                    it.id in ShortFeedSocialStore.getFavorites(context)
-                                }
+                                favoriteShortVideos = UserCollectionStore.getFavoriteShorts(context)
                                 activeResultMode = "我的收藏"
                                 ""
                             }
@@ -2766,10 +2770,15 @@ private fun SearchResultsPanel(
 @Composable
 private fun FollowedActressesPanel(
     actresses: List<ActressEntity>,
+    likedShorts: List<ShortVideoItem>,
     onBack: () -> Unit,
     onActorClick: (ActressEntity) -> Unit,
-    onUnfollow: (ActressEntity) -> Unit
+    onUnfollow: (ActressEntity) -> Unit,
+    onPlayShort: (ShortVideoItem) -> Unit,
+    onRemoveShortLike: (ShortVideoItem) -> Unit
 ) {
+    var activeTab by remember { mutableIntStateOf(if (likedShorts.isNotEmpty()) 0 else 1) }
+
     Column(modifier = Modifier.fillMaxSize().background(JdbBg)) {
         Row(
             modifier = Modifier
@@ -2796,65 +2805,174 @@ private fun FollowedActressesPanel(
                 Text("返回", fontSize = 13.sp, color = JdbTextPrimary, fontWeight = FontWeight.Medium)
             }
             Text(
-                text = "我的關注 (${actresses.size})",
+                text = "我的關注 (${likedShorts.size + actresses.size})",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = JdbTextPrimary,
                 modifier = Modifier.weight(1f)
             )
         }
-        HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
-
-        if (actresses.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                0 to "關注短視頻 (${likedShorts.size})",
+                1 to "關注演員 (${actresses.size})"
+            ).forEach { (idx, label) ->
+                val selected = activeTab == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) JdbBlueSoft else JdbSurface)
+                        .clickable { activeTab = idx }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Icon(
-                        Icons.Outlined.Visibility,
-                        contentDescription = null,
-                        tint = JdbTextSecondary,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Text("暫無關注", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
                     Text(
-                        text = "在日韓/國產點擊演員進入作品頁，或在影片詳情點擊「+ 關注」即可添加",
+                        text = label,
                         fontSize = 12.sp,
-                        color = JdbTextSecondary,
-                        textAlign = TextAlign.Center
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) JdbBlue else JdbTextSecondary
                     )
                 }
             }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(actresses, key = { "followed_${it.name}" }) { actor ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ActorGridCard(
-                            actor = actor,
-                            rankNumber = null,
-                            onClick = { onActorClick(actor) }
+        }
+        HorizontalDivider(color = JdbBorder, thickness = 0.5.dp)
+
+        if (activeTab == 0) {
+            if (likedShorts.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = JdbTextSecondary,
+                            modifier = Modifier.size(36.dp)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("暫無關注短視頻", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
                         Text(
-                            text = "取消關注",
-                            fontSize = 10.sp,
+                            text = "在首頁刷短視頻時點擊右側「點讚/紅心」即可保存到這裡，點擊跳轉首頁播放並可長按下載",
+                            fontSize = 12.sp,
                             color = JdbTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(likedShorts, key = { "liked_sv_${it.id}" }) { sv ->
+                        Row(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(JdbSurface)
-                                .clickable { onUnfollow(actor) }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clickable { onPlayShort(sv) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF1F2329)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = sv.title.ifBlank { "關注短視頻" },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = JdbTextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = listOf(sv.category, sv.durationText, sv.sourceName, "點擊跳轉首頁·長按可下載").filter { it.isNotBlank() }.joinToString(" · "),
+                                    fontSize = 11.sp,
+                                    color = JdbTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "移除",
+                                fontSize = 11.sp,
+                                color = JdbTextSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(JdbBg)
+                                    .clickable { onRemoveShortLike(sv) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            if (actresses.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            tint = JdbTextSecondary,
+                            modifier = Modifier.size(36.dp)
                         )
+                        Text("暫無關注演員", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JdbTextPrimary)
+                        Text(
+                            text = "在日韓/國產點擊演員進入作品頁，或在影片詳情點擊「+ 關注」即可添加",
+                            fontSize = 12.sp,
+                            color = JdbTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(actresses, key = { "followed_${it.name}" }) { actor ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ActorGridCard(
+                                actor = actor,
+                                rankNumber = null,
+                                onClick = { onActorClick(actor) }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "取消關注",
+                                fontSize = 10.sp,
+                                color = JdbTextSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(JdbSurface)
+                                    .clickable { onUnfollow(actor) }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }

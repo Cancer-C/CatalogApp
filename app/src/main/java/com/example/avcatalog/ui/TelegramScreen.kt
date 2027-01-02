@@ -639,6 +639,15 @@ private fun TelegramSettingsPage(
 
                     if (state.stage == TgAuthStage.WAIT_QR) {
                         var qrNotice by remember(state.qrLoginLink) { mutableStateOf("") }
+                        var qrSecondsLeft by remember(state.qrLoginLink) { mutableIntStateOf(28) }
+                        LaunchedEffect(state.qrLoginLink) {
+                            qrSecondsLeft = 28
+                            while (qrSecondsLeft > 0) {
+                                kotlinx.coroutines.delay(1000L)
+                                qrSecondsLeft--
+                            }
+                            TelegramManager.requestQrLogin()
+                        }
                         val qrBitmap = remember(state.qrLoginLink) {
                             val link = state.qrLoginLink
                             if (link.isBlank()) {
@@ -689,8 +698,8 @@ private fun TelegramSettingsPage(
                                         modifier = Modifier.size(210.dp)
                                     )
                                     Text(
-                                        text = "打開官方 Telegram → 設置 → 設備 → 連接桌面設備 → 掃描此二維碼",
-                                        fontSize = 12.sp,
+                                        text = "二維碼剩餘有效時間 ${qrSecondsLeft}s（自動刷新，請在過期前用另一台設備的 Telegram → 設置 → 設備 → 連接桌面設備 掃碼）",
+                                        fontSize = 11.sp,
                                         color = TgTextSecondary
                                     )
                                 }
@@ -706,47 +715,35 @@ private fun TelegramSettingsPage(
                             )
                         }
 
-                        Button(
-                            onClick = {
-                                val link = state.qrLoginLink
-                                if (link.isNotBlank()) {
-                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("tg_login", link))
-                                    qrNotice = "已複製授權連結！請打開官方 Telegram → 收藏夾（Saved Messages）→ 貼上發送並點擊該連結即可確認登入"
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("複製授權連結（貼到 Telegram 收藏夾點擊）", fontSize = 13.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val link = state.qrLoginLink
-                                if (link.isBlank()) {
-                                    qrNotice = "授權連結尚未生成，請稍候..."
-                                } else {
-                                    val launched = runCatching {
-                                        val intent = android.content.Intent(
-                                            android.content.Intent.ACTION_VIEW,
-                                            android.net.Uri.parse(link)
-                                        ).apply {
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                        true
-                                    }.getOrDefault(false)
-                                    if (!launched) {
-                                        qrNotice = "本機系統攔截了 tg:// 跳轉，請直接掃描上方二維碼，或點上方「複製授權連結」貼到 Telegram 收藏夾點擊"
+                            Button(
+                                onClick = {
+                                    TelegramManager.requestQrLogin()
+                                    qrNotice = "已刷新二維碼，請在 25 秒內掃碼或複製連結登入！"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("刷新二維碼", fontSize = 13.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val link = state.qrLoginLink
+                                    if (link.isNotBlank()) {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("tg_login", link))
+                                        qrNotice = "已複製最新連結！請在 ${qrSecondsLeft} 秒內貼到 Telegram 收藏夾點擊"
                                     }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("嘗試直接跳轉官方 Telegram", fontSize = 13.sp, color = TgBlue)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("複製授權連結", fontSize = 13.sp, color = TgBlue)
+                            }
                         }
 
                         OutlinedButton(
